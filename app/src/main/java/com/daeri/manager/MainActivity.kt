@@ -818,21 +818,16 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER_VERTICAL
                 }
 
-                val firstCellParams = LinearLayout.LayoutParams(
-                    0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    1f
-                )
-                val secondCellParams = LinearLayout.LayoutParams(
+                fun createOptionCellParams() = LinearLayout.LayoutParams(
                     0,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     1f
                 )
 
-                firstRow.addView(excludeAffiliate, firstCellParams)
-                firstRow.addView(recommendedFareCheckBox, secondCellParams)
-                secondRow.addView(waypointPriorityCheckBox, firstCellParams)
-                secondRow.addView(blacklistCheckBox, secondCellParams)
+                firstRow.addView(excludeAffiliate, createOptionCellParams())
+                firstRow.addView(recommendedFareCheckBox, createOptionCellParams())
+                secondRow.addView(waypointPriorityCheckBox, createOptionCellParams())
+                secondRow.addView(blacklistCheckBox, createOptionCellParams())
 
                 parent.addView(firstRow, index)
                 parent.addView(
