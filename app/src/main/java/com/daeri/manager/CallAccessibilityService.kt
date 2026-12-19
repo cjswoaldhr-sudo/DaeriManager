@@ -1063,10 +1063,6 @@ class CallAccessibilityService : AccessibilityService() {
         // 기존 5회 새로고침 및 왕복 전체 스캔을 제거하고 매 주기 현재 화면을 바로 판정한다.
         val cards = mutableListOf<AccessibilityNodeInfo>()
         findCallCards(root, cards)
-        if (cards.isEmpty()) {
-            refreshCallList()
-            return
-        }
 
         val instantMode = isInstantStrategy()
         val candidates = mutableListOf<AutomationCandidate>()
@@ -1288,7 +1284,8 @@ class CallAccessibilityService : AccessibilityService() {
                 TAG_ACTION,
                 "제외 팝업 X 접근성 버튼을 찾지 못함. 임의 좌표 클릭은 하지 않고 다음 감지에서 재시도"
             )
-            return false
+            // 팝업이 화면을 가린 상태에서 아래 콜을 잘못 누르지 않도록 이번 주기는 보류한다.
+            return true
         }
 
         if (info.decision.startsWith("수락 후보")) {
