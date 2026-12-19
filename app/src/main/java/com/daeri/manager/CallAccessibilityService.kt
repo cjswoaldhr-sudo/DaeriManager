@@ -1,0 +1,2831 @@
+package com.daeri.manager
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.content.SharedPreferences
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.PixelFormat
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
+
+class CallAccessibilityService : AccessibilityService() {
+
+    companion object {
+        private const val TAG_RESULT = "CALL_RESULT"
+        private const val TAG_ACTION = "AUTO_ACTION"
+        private const val TARGET_PACKAGE = "com.kakao.wheel.driver"
+        private const val DEBUG_DUMP = false
+        private const val PREF_RECOMMENDED_FARE = "recommendedFareEnabled"
+        private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
+        private const val PREF_BLACKLIST = "destinationBlacklist"
+        private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+        private const val DEFAULT_ORIGIN_DISTANCE = 3.0
+
+        private const val SCAN_SWIPE_DURATION = 260L
+        private const val SCAN_SETTLE_DELAY = 120L
+        private const val SCAN_MAX_PAGES = 8
+        private const val SCAN_END_STABLE_COUNT = 2
+
+        private const val REQUIRED_REFRESH_COUNT = 5
+    }
+
+    private data class TextItem(val text: String, val bounds: Rect)
+
+    private data class PopupCall(
+        val node: AccessibilityNodeInfo,
+        val info: CallInfo,
+        val fingerprint: String
+    )
+
+    private data class CallInfo(
+        val origin: String,
+        val destination: String,
+        val fare: Int?,
+        val isAffiliate: Boolean,
+        val hasWaypoint: Boolean,
+        val isRecommendedFare: Boolean,
+        val distance: String,
+        val decision: String
+    )
+
+    private data class SeenCall(
+        var fare: Int?,
+        val firstSeen: Long
+    )
+
+    private data class LongDistanceRule(
+        val origin: String,
+        val destination: String,
+        val minPrice: Int
+    )
+
+    private data class OriginDistanceRule(
+        val origin: String,
+        val distanceKm: Double
+    )
+
+    private data class ScanCandidate(
+        val fingerprint: String,
+        val pageIndex: Int,
+        var fare: Int,
+        val isWaypoint: Boolean
+    )
+
+    private enum class ScanPhase {
+        FORWARD,
+        RETURN
+    }
+
+    private val seenCalls = mutableMapOf<String, SeenCall>()
+    private val trackingDuration = 5 * 60 * 1000L
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var lastTreeDump = ""
+    private var lastButtonDump = ""
+    private var lastOriginDistanceLog = ""
+    private var lastOriginDistanceSettingsLog = ""
+
+    private val lastRuleDiagnosticByCall = mutableMapOf<String, String>()
+
+    private var currentOrigin = ""
+    private var automationScheduled = false
+    private var pendingAutoAccept = false
+    private var pendingSince = 0L
+    private var refreshGestureInProgress = false
+    private var automationEnabled = false
+
+    // 새로고침 완료 횟수
+    private var refreshCount = 0
+
+    private var permanentlyClosed = false
+
+    private var stopOverlay: TextView? = null
+    private var stopOverlayParams: WindowManager.LayoutParams? = null
+    private var strategyOverlay: TextView? = null
+    private var strategyOverlayParams: WindowManager.LayoutParams? = null
+    private var exitTargetOverlay: TextView? = null
+    private var exitTargetParams: WindowManager.LayoutParams? = null
+
+    private var touchStartRawX = 0f
+    private var touchStartRawY = 0f
+    private var touchStartButtonX = 0
+    private var touchStartButtonY = 0
+    private var overlayDragging = false
+
+    // --------------------------------------------------
+    // 전체 콜 탐색 상태
+    // --------------------------------------------------
+
+    private var scanPhase: ScanPhase? = null
+    private val scanCandidates = mutableMapOf<String, ScanCandidate>()
+
+    private var scanPageIndex = 0
+    private var scanLastViewportSignature = ""
+    private var scanSameViewportCount = 0
+    private var scanGestureInProgress = false
+    private var scanReturnRemaining = 0
+    private var scanBestCandidate: ScanCandidate? = null
+    private var scanRetryCount = 0
+
+    // 상단 근거리 팝업은 일반 목록과 별도로 감지한다.
+    private var lastPopupFingerprint = ""
+    private var lastPopupActionFingerprint = ""
+    private var popupActionInProgress = false
+    private var popupActionSince = 0L
+
+    private fun resetScanState(reason: String) {
+        if (scanPhase != null || scanCandidates.isNotEmpty()) {
+            Log.d(TAG_ACTION, "전체 콜 탐색 초기화: $reason")
+        }
+
+        scanPhase = null
+        scanCandidates.clear()
+        scanPageIndex = 0
+        scanLastViewportSignature = ""
+        scanSameViewportCount = 0
+        scanGestureInProgress = false
+        scanReturnRemaining = 0
+        scanBestCandidate = null
+        scanRetryCount = 0
+    }
+
+    private fun startScan() {
+        resetScanState("새로운 전체 탐색 시작")
+        scanPhase = ScanPhase.FORWARD
+
+        Log.d(TAG_ACTION, "========== 전체 콜 탐색 시작 ==========")
+    }
+
+    // --------------------------------------------------
+    // 설정 변경 감지 및 기존 콜 재판정
+    // --------------------------------------------------
+
+    private var registeredPreferences: SharedPreferences? = null
+
+    private val settingsRefreshRunnable = Runnable {
+        seenCalls.clear()
+        lastOriginDistanceLog = ""
+        lastOriginDistanceSettingsLog = ""
+        lastRuleDiagnosticByCall.clear()
+
+        refreshCount = 0
+        resetScanState("콜 판정 설정 변경")
+
+        Log.d(TAG_RESULT, "설정 변경 감지: 기존 콜 전체 재판정 준비")
+
+        val root = rootInActiveWindow
+
+        if (
+            root != null &&
+            root.packageName?.toString() == TARGET_PACKAGE
+        ) {
+            updateCurrentOrigin(root)
+            processCallList(root)
+
+            Log.d(TAG_RESULT, "설정 변경 후 현재 콜카드 전체 재판정 완료")
+        } else {
+            Log.d(
+                TAG_RESULT,
+                "현재 카카오 콜 화면이 아닙니다. 다음 콜 화면 진입 시 전체 재판정합니다."
+            )
+        }
+
+        if (automationEnabled && !pendingAutoAccept) {
+            scheduleNextTick()
+        }
+    }
+
+    private val preferenceChangeListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+
+            // 보고서가 다른 곳(예: 설정 화면의 삭제 버튼)에서 바뀌면 메모리 복사본을 버린다.
+            if (key == "automationReports") {
+                val current = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                    .getString("automationReports", "[]") ?: "[]"
+
+                if (current != lastWrittenReportJson) {
+                    reportBuffer = null
+                    reportMemos.clear()
+                    reportFlushScheduled = false
+                    handler.removeCallbacks(reportFlushRunnable)
+                }
+
+                return@OnSharedPreferenceChangeListener
+            }
+
+            val relevantKeys = setOf(
+                PREF_ORIGIN_DISTANCES,
+                "longDistanceRules",
+                PREF_BLACKLIST_ENABLED,
+                PREF_BLACKLIST,
+                PREF_RECOMMENDED_FARE,
+                "excludeAffiliate",
+                "waypointMinPrice",
+                "globalPriceAdjustment",
+                "intervalSeconds",
+                "automationStrategy"
+            )
+
+            if (key !in relevantKeys) return@OnSharedPreferenceChangeListener
+
+            Log.d(TAG_RESULT, "콜 판정 설정 변경 감지: $key")
+
+            handler.removeCallbacks(settingsRefreshRunnable)
+            handler.postDelayed(settingsRefreshRunnable, 200L)
+        }
+
+    private val automationRunnable = Runnable {
+        automationTick()
+    }
+
+    // --------------------------------------------------
+    // 접근성 서비스 연결
+    // --------------------------------------------------
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+
+        automationEnabled = false
+        permanentlyClosed = false
+        refreshCount = 0
+
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .edit()
+            .putBoolean("automationEnabled", false)
+            .apply()
+
+        registeredPreferences?.unregisterOnSharedPreferenceChangeListener(
+            preferenceChangeListener
+        )
+
+        registeredPreferences =
+            getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        registeredPreferences?.registerOnSharedPreferenceChangeListener(
+            preferenceChangeListener
+        )
+
+        handler.removeCallbacks(automationRunnable)
+        handler.removeCallbacks(settingsRefreshRunnable)
+
+        automationScheduled = false
+        pendingAutoAccept = false
+        pendingSince = 0L
+        refreshGestureInProgress = false
+
+        resetScanState("서비스 연결")
+        lastPopupFingerprint = ""
+        lastPopupActionFingerprint = ""
+        popupActionInProgress = false
+
+        createStopOverlay()
+        updateStopOverlay()
+
+        Log.d(TAG_ACTION, "접근성 서비스 연결: 자동화 정지 상태, 플로팅 버튼 표시")
+        Log.d(TAG_RESULT, "콜 판정 설정 변경 감지 등록 완료")
+    }
+
+    // --------------------------------------------------
+    // 접근성 이벤트
+    // --------------------------------------------------
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        if (
+            permanentlyClosed &&
+            preferences.getBoolean("automationEnabled", false)
+        ) {
+            permanentlyClosed = false
+
+            preferences.edit()
+                .putBoolean("automationEnabled", false)
+                .apply()
+
+            automationEnabled = false
+            createStopOverlay()
+            updateStopOverlay()
+
+            Log.d(TAG_ACTION, "메인 화면 재실행 감지: 플로팅 버튼 재생성 완료")
+        }
+
+        if (stopOverlay == null && !permanentlyClosed) {
+            createStopOverlay()
+        }
+
+        updateStopOverlay()
+
+        if (event.packageName?.toString() != TARGET_PACKAGE) return
+
+        if (
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        ) return
+
+        val root = rootInActiveWindow ?: return
+
+        updateCurrentOrigin(root)
+
+        if (DEBUG_DUMP) {
+            val treeBuilder = StringBuilder()
+            var nodeCount = 0
+
+            readNodeTree(root, treeBuilder, 0) {
+                nodeCount++
+            }
+
+            val treeDump = treeBuilder.toString()
+
+            if (treeDump.isNotBlank() && treeDump != lastTreeDump) {
+                lastTreeDump = treeDump
+
+                Log.d("CALL_TREE", "========== 콜 화면 구조 시작 ==========")
+                Log.d("CALL_TREE", "전체 노드 수: $nodeCount")
+                treeDump.lines().forEach { Log.d("CALL_TREE", it) }
+                Log.d("CALL_TREE", "========== 콜 화면 구조 종료 ==========")
+            }
+
+            logButtonNodes(root)
+        }
+
+        processCallList(root)
+
+        if (automationEnabled) inspectTopPopup(root, allowAction = true)
+
+        if (automationEnabled && !automationScheduled) {
+            automationScheduled = true
+            handler.post(automationRunnable)
+        }
+    }
+
+    private fun updateCurrentOrigin(root: AccessibilityNodeInfo) {
+        val extracted = extractCurrentOrigin(root)
+
+        if (extracted.isNotBlank() && extracted != currentOrigin) {
+            currentOrigin = extracted
+            Log.d(TAG_RESULT, "현재 출발지 갱신: $currentOrigin")
+        }
+    }
+
+    private fun extractCurrentOrigin(root: AccessibilityNodeInfo): String {
+        val texts = mutableListOf<String>()
+
+        fun collect(node: AccessibilityNodeInfo) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val description = node.contentDescription?.toString()?.trim().orEmpty()
+
+            if (text.isNotBlank()) texts.add(text)
+            if (description.isNotBlank() && description != text) {
+                texts.add(description)
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child)
+            }
+        }
+
+        collect(root)
+
+        for (text in texts) {
+            val normalized = text.replace('\u00A0', ' ')
+            val match = Regex("""내\s*위치\s*[:：]\s*([^\r\n]+)""")
+                .find(normalized)
+
+            if (match != null) {
+                val address = cleanOriginText(match.groupValues[1])
+                if (isValidOrigin(address)) return address
+            }
+        }
+
+        for (i in texts.indices) {
+            val label = texts[i].replace('\u00A0', ' ').trim()
+            if (!Regex("""내\s*위치\s*[:：]?""").matches(label)) continue
+
+            for (nextIndex in i + 1 until texts.size) {
+                val nextText = cleanOriginText(texts[nextIndex])
+
+                if (isValidOrigin(nextText)) return nextText
+
+                if (
+                    nextText.contains("새로고침") ||
+                    nextText.contains("콜 대기") ||
+                    nextText.contains("콜대기") ||
+                    nextText.contains("확인 중") ||
+                    nextText.contains("확인중")
+                ) continue
+            }
+        }
+
+        return ""
+    }
+
+    private fun cleanOriginText(text: String): String =
+        text.replace('\u00A0', ' ')
+            .trim()
+            .trimStart(':', '：')
+            .trim()
+
+    private fun isValidOrigin(text: String): Boolean {
+        if (text.isBlank()) return false
+
+        val invalidWords = listOf(
+            "내위치", "내 위치", "확인 중", "확인중",
+            "콜 대기", "콜대기", "새로고침", "수락"
+        )
+
+        if (invalidWords.any { text.contains(it) }) return false
+
+        return listOf("시", "군", "구", "읍", "면", "동", "리", "로", "길")
+            .any { text.contains(it) }
+    }
+
+    // --------------------------------------------------
+    // 긴급 정지 버튼 및 드래그 종료 기능
+    // --------------------------------------------------
+
+    private fun createStopOverlay() {
+        if (stopOverlay != null || permanentlyClosed) return
+
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+        val savedX = preferences.getInt("stopOverlayX", 16)
+        val savedY = preferences.getInt("stopOverlayY", 140)
+
+        val button = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(20, 13, 20, 13)
+            gravity = Gravity.CENTER
+            isClickable = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            elevation = 10f
+
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(45, 60, 90))
+                cornerRadius = 40f
+                setStroke(2, Color.rgb(115, 140, 185))
+            }
+
+            setOnClickListener { toggleAutomation() }
+
+            setOnTouchListener { view, event ->
+                val params = stopOverlayParams ?: return@setOnTouchListener false
+
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        touchStartRawX = event.rawX
+                        touchStartRawY = event.rawY
+                        touchStartButtonX = params.x
+                        touchStartButtonY = params.y
+                        overlayDragging = false
+                        true
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - touchStartRawX
+                        val dy = event.rawY - touchStartRawY
+
+                        if (abs(dx) > 8 || abs(dy) > 8) {
+                            if (!overlayDragging) {
+                                overlayDragging = true
+                                showExitTargetOverlay()
+                            }
+                        }
+
+                        if (overlayDragging) {
+                            val metrics = resources.displayMetrics
+
+                            params.x = (touchStartButtonX - dx.toInt()).coerceIn(
+                                0,
+                                (metrics.widthPixels - view.width).coerceAtLeast(0)
+                            )
+
+                            params.y = (touchStartButtonY + dy.toInt()).coerceIn(
+                                0,
+                                (metrics.heightPixels - view.height).coerceAtLeast(0)
+                            )
+
+                            try {
+                                val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                                wm.updateViewLayout(view, params)
+                                updateStrategyOverlayPosition()
+                            } catch (e: Exception) {
+                                Log.e(TAG_ACTION, "버튼 이동 실패", e)
+                            }
+                        }
+                        true
+                    }
+
+                    MotionEvent.ACTION_UP -> {
+                        if (overlayDragging) {
+                            val droppedOnExit = isDroppedOnExitTarget(view)
+                            hideExitTargetOverlay()
+
+                            if (droppedOnExit) {
+                                quickExitAutomation()
+                            } else {
+                                preferences.edit()
+                                    .putInt("stopOverlayX", params.x)
+                                    .putInt("stopOverlayY", params.y)
+                                    .apply()
+
+                                Log.d(
+                                    TAG_ACTION,
+                                    "정지 버튼 위치 저장: X=${params.x}, Y=${params.y}"
+                                )
+                            }
+                        } else {
+                            view.performClick()
+                        }
+
+                        overlayDragging = false
+                        true
+                    }
+
+                    MotionEvent.ACTION_CANCEL -> {
+                        hideExitTargetOverlay()
+                        overlayDragging = false
+                        true
+                    }
+
+                    else -> true
+                }
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = savedX
+            y = savedY
+        }
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.addView(button, params)
+            stopOverlay = button
+            stopOverlayParams = params
+
+            // 정지 버튼 크기가 확정되거나 바뀔 때마다 전략 버튼 위치를 다시 맞춘다.
+            button.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updateStrategyOverlayPosition()
+            }
+
+            createStrategyOverlay(savedX, savedY)
+            updateStopOverlay()
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "정지 버튼 표시 실패", e)
+        }
+    }
+
+    // --------------------------------------------------
+    // X 종료 영역
+    // --------------------------------------------------
+
+    private fun showExitTargetOverlay() {
+        if (exitTargetOverlay != null) return
+
+        val density = resources.displayMetrics.density
+        val targetSize = (45 * density).toInt()
+        val cornerRadius = 18f * density
+
+        val target = TextView(this).apply {
+            text = "✕"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.create(
+                "sans-serif",
+                android.graphics.Typeface.BOLD
+            )
+            includeFontPadding = false
+            minWidth = targetSize
+            minHeight = targetSize
+            setPadding(0, 0, 0, 0)
+            elevation = 12f
+
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(75, 80, 90))
+                setCornerRadius(cornerRadius)
+            }
+        }
+
+        val params = WindowManager.LayoutParams(
+            targetSize,
+            targetSize,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            x = 0
+            y = 200
+        }
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.addView(target, params)
+            exitTargetOverlay = target
+            exitTargetParams = params
+            Log.d(TAG_ACTION, "화면 하단 중앙 큰 X 아이콘 표시")
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "종료 영역 표시 실패", e)
+        }
+    }
+
+    private fun isDroppedOnExitTarget(button: android.view.View): Boolean {
+        val target = exitTargetOverlay ?: return false
+
+        val buttonLocation = IntArray(2)
+        val targetLocation = IntArray(2)
+        button.getLocationOnScreen(buttonLocation)
+        target.getLocationOnScreen(targetLocation)
+
+        val buttonCenterX = buttonLocation[0] + button.width / 2
+        val buttonCenterY = buttonLocation[1] + button.height / 2
+
+        val targetBounds = Rect(
+            targetLocation[0],
+            targetLocation[1],
+            targetLocation[0] + target.width,
+            targetLocation[1] + target.height
+        )
+
+        val dropped = targetBounds.contains(buttonCenterX, buttonCenterY)
+
+        Log.d(
+            TAG_ACTION,
+            "종료 영역 판정: 버튼 중앙=($buttonCenterX,$buttonCenterY), " +
+                    "종료 영역=$targetBounds, 판정=$dropped"
+        )
+
+        return dropped
+    }
+
+    private fun hideExitTargetOverlay() {
+        val target = exitTargetOverlay ?: return
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.removeView(target)
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "종료 영역 제거 실패", e)
+        }
+
+        exitTargetOverlay = null
+        exitTargetParams = null
+    }
+
+    // --------------------------------------------------
+    // 플로팅 버튼 완전 종료
+    // --------------------------------------------------
+
+    private fun quickExitAutomation() {
+        automationEnabled = false
+        permanentlyClosed = true
+        refreshCount = 0
+
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .edit()
+            .putBoolean("automationEnabled", false)
+            .apply()
+
+        handler.removeCallbacks(automationRunnable)
+        automationScheduled = false
+        pendingAutoAccept = false
+        pendingSince = 0L
+        refreshGestureInProgress = false
+
+        resetScanState("긴급 종료")
+
+        hideExitTargetOverlay()
+        removeStopOverlay()
+
+        Log.w(TAG_ACTION, "플로팅 버튼 종료 영역에 놓음: 자동화 및 플로팅 버튼 종료")
+    }
+
+    // --------------------------------------------------
+    // 자동화 정지 / 다시 시작
+    // --------------------------------------------------
+
+    private fun toggleAutomation() {
+        if (automationEnabled) {
+            getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .edit()
+                .putBoolean("automationEnabled", false)
+                .apply()
+
+            automationEnabled = false
+            refreshCount = 0
+
+            handler.removeCallbacks(automationRunnable)
+            automationScheduled = false
+            pendingAutoAccept = false
+            pendingSince = 0L
+            refreshGestureInProgress = false
+
+            resetScanState("사용자 정지")
+
+            Log.w(TAG_ACTION, "사용자가 긴급 정지를 실행했습니다.")
+        } else {
+            getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .edit()
+                .putBoolean("automationEnabled", true)
+                .apply()
+
+            automationEnabled = true
+            refreshCount = 0
+            pendingAutoAccept = false
+            pendingSince = 0L
+            refreshGestureInProgress = false
+
+            resetScanState("자동화 재시작")
+
+            handler.removeCallbacks(automationRunnable)
+            automationScheduled = true
+            handler.post(automationRunnable)
+
+            Log.w(TAG_ACTION, "사용자가 자동화를 다시 시작했습니다. 팝업/목록 실시간 감지를 시작합니다.")
+        }
+
+        updateStopOverlay()
+    }
+
+    private fun updateStopOverlay() {
+        updateStrategyOverlay()
+        stopOverlay?.post {
+            val button = stopOverlay ?: return@post
+
+            if (automationEnabled) {
+                button.text = "■  자동화 정지"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(25, 145, 90))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(120, 225, 175))
+                }
+            } else {
+                button.text = "▶  다시 시작"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(45, 60, 90))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(115, 140, 185))
+                }
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // 즉시 / 상세 전략 플로팅 버튼
+    // --------------------------------------------------
+
+    private fun createStrategyOverlay(savedX: Int, savedY: Int) {
+        if (strategyOverlay != null || permanentlyClosed) return
+
+        val button = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setPadding(18, 10, 18, 10)
+            gravity = Gravity.CENTER
+            isClickable = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            elevation = 10f
+            setOnClickListener { toggleAutomationStrategy() }
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = savedX
+            y = savedY + (48 * resources.displayMetrics.density).toInt()
+        }
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.addView(button, params)
+            strategyOverlay = button
+            strategyOverlayParams = params
+            updateStrategyOverlay()
+            updateStrategyOverlayPosition()
+            Log.d(TAG_ACTION, "즉시/상세 전략 플로팅 버튼 표시")
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "전략 플로팅 버튼 표시 실패", e)
+        }
+    }
+
+    private fun toggleAutomationStrategy() {
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+        val current = preferences.getString("automationStrategy", "INSTANT") ?: "INSTANT"
+        val next = if (current.equals("SELECTIVE", true)) "INSTANT" else "SELECTIVE"
+
+        preferences.edit()
+            .putString("automationStrategy", next)
+            .apply()
+
+        updateStrategyOverlay()
+        Log.w(
+            TAG_ACTION,
+            "콜 처리 전략 변경: ${if (next == "INSTANT") "즉시 처리" else "상세 확인"}"
+        )
+    }
+
+    private fun updateStrategyOverlay() {
+        strategyOverlay?.post {
+            val button = strategyOverlay ?: return@post
+            val strategy = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getString("automationStrategy", "INSTANT") ?: "INSTANT"
+
+            if (strategy.equals("SELECTIVE", true)) {
+                button.text = "🔎  상세 확인"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(45, 95, 155))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(135, 185, 245))
+                }
+            } else {
+                button.text = "⚡  즉시 처리"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(25, 125, 75))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(120, 225, 175))
+                }
+            }
+        }
+    }
+
+    private fun updateStrategyOverlayPosition() {
+        val strategyButton = strategyOverlay ?: return
+        val strategyParams = strategyOverlayParams ?: return
+        val stopButton = stopOverlay ?: return
+        val stopParams = stopOverlayParams ?: return
+
+        // 정지 버튼이 아직 그려지기 전(높이 0)이면 직접 크기를 재서 겹침을 막는다.
+        var stopHeight = stopButton.height
+        if (stopHeight <= 0) {
+            stopButton.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                ),
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                )
+            )
+            stopHeight = stopButton.measuredHeight
+        }
+
+        val gap = (8 * resources.displayMetrics.density).toInt()
+        val newX = stopParams.x
+        val newY = stopParams.y + stopHeight + gap
+
+        // 위치가 그대로면 다시 그리지 않는다.
+        if (strategyParams.x == newX && strategyParams.y == newY) return
+
+        strategyParams.x = newX
+        strategyParams.y = newY
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.updateViewLayout(strategyButton, strategyParams)
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "전략 버튼 위치 동기화 실패", e)
+        }
+    }
+
+    private fun removeStopOverlay() {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        strategyOverlay?.let { button ->
+            try {
+                wm.removeViewImmediate(button)
+                Log.d(TAG_ACTION, "전략 플로팅 버튼 제거 성공")
+            } catch (e: Exception) {
+                Log.e(TAG_ACTION, "전략 플로팅 버튼 제거 실패", e)
+            }
+        }
+        strategyOverlay = null
+        strategyOverlayParams = null
+
+        stopOverlay?.let { button ->
+            try {
+                wm.removeViewImmediate(button)
+                Log.d(TAG_ACTION, "정지 플로팅 버튼 제거 성공")
+            } catch (e: Exception) {
+                Log.e(TAG_ACTION, "정지 플로팅 버튼 제거 실패", e)
+            }
+        }
+        stopOverlay = null
+        stopOverlayParams = null
+    }
+
+    // --------------------------------------------------
+    // 콜 목록 처리 및 로그
+    // --------------------------------------------------
+
+    private fun processCallList(root: AccessibilityNodeInfo) {
+        val cards = mutableListOf<AccessibilityNodeInfo>()
+        findCallCards(root, cards)
+
+        val now = System.currentTimeMillis()
+        seenCalls.entries.removeAll {
+            now - it.value.firstSeen >= trackingDuration
+        }
+
+        val newResults = mutableListOf<String>()
+
+        cards.forEachIndexed { index, card ->
+            val info = analyzeCall(card) ?: return@forEachIndexed
+            val fingerprint = createFingerprint(info)
+            val previous = seenCalls[fingerprint]
+
+            val shouldProcess = when {
+                previous == null -> {
+                    seenCalls[fingerprint] = SeenCall(info.fare, now)
+                    true
+                }
+
+                previous.fare != info.fare -> {
+                    previous.fare = info.fare
+                    true
+                }
+
+                else -> false
+            }
+
+            if (shouldProcess) newResults.add(formatResult(info, index + 1))
+        }
+
+        if (newResults.isNotEmpty()) {
+            Log.d(TAG_RESULT, "========== 개별 콜 판정 시작 ==========")
+            Log.d(TAG_RESULT, "새로 판정할 콜 수: ${newResults.size}")
+            newResults.forEach { Log.d(TAG_RESULT, it) }
+            Log.d(TAG_RESULT, "========== 개별 콜 판정 종료 ==========")
+        }
+    }
+
+    // --------------------------------------------------
+    // 자동화 반복 실행
+    // --------------------------------------------------
+
+    private fun automationTick() {
+        automationScheduled = false
+
+        if (!automationEnabled) {
+            resetScanState("자동화 OFF")
+            return
+        }
+
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
+            scheduleNextTick()
+            return
+        }
+
+        updateCurrentOrigin(root)
+
+        // 팝업은 목록 탐색보다 먼저 처리한다. 팝업이 떠 있는 동안 일반 목록 동작은 보류한다.
+        val popupHandled = inspectTopPopup(root, allowAction = true)
+        if (popupHandled) {
+            scheduleNextTick()
+            return
+        }
+
+        if (popupActionInProgress) {
+            if (System.currentTimeMillis() - popupActionSince < 1800L) {
+                scheduleNextTick()
+                return
+            }
+            popupActionInProgress = false
+        }
+
+        // 상세 화면에 들어간 경우 기존 수락 버튼 탐색을 계속 사용한다.
+        if (pendingAutoAccept) {
+            val now = System.currentTimeMillis()
+            if (now - pendingSince > 15000L) {
+                Log.w(TAG_ACTION, "상세 화면 대기 시간 초과. 목록 감지로 복귀합니다.")
+                appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면에서 15초 내 수락 버튼을 찾지 못함")
+                pendingAutoAccept = false
+                pendingSince = 0L
+                resetScanState("상세 화면 대기 시간 초과")
+                scheduleNextTick()
+                return
+            }
+
+            val acceptText = findTextNode(root, "수락")
+            if (acceptText != null) {
+                val clickableParent = findClickableAncestor(acceptText, root, 0.90f)
+                val clicked = clickableParent?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+                if (clicked) {
+                    Log.w(TAG_ACTION, "상세 화면 수락 버튼 클릭 성공")
+                    appendAutomationReport("ACCEPT_CLICKED", detail = "상세 화면 수락 버튼 ACTION_CLICK 성공")
+                    stopAutomationAfterAcceptance()
+                    return
+                }
+            }
+            scheduleNextTick()
+            return
+        }
+
+        if (refreshGestureInProgress || scanGestureInProgress) {
+            scheduleNextTick()
+            return
+        }
+
+        // 기존 5회 새로고침 및 왕복 전체 스캔을 제거하고 매 주기 현재 화면을 바로 판정한다.
+        val cards = mutableListOf<AccessibilityNodeInfo>()
+        findCallCards(root, cards)
+        if (cards.isEmpty()) {
+            refreshCallList()
+            return
+        }
+
+        val candidates = cards.mapNotNull { card ->
+            val info = analyzeCall(card) ?: return@mapNotNull null
+            if (!info.decision.startsWith("수락 후보")) return@mapNotNull null
+            val fare = info.fare ?: return@mapNotNull null
+            Triple(card, info, fare)
+        }
+
+        if (candidates.isEmpty()) {
+            refreshCallList()
+            return
+        }
+
+        val instantMode = isInstantStrategy()
+        val selected = if (instantMode) {
+            candidates.first()
+        } else {
+            // 설정 목록의 앞쪽 규칙을 우선 권역으로 간주하고, 같은 권역이면 실제 금액 우선.
+            candidates.maxWithOrNull(
+                compareBy<Triple<AccessibilityNodeInfo, CallInfo, Int>> {
+                    getDestinationPriority(it.second.destination)
+                }.thenBy { it.third }
+            ) ?: candidates.first()
+        }
+
+        val card = selected.first
+        val info = selected.second
+        val fare = selected.third
+        val selectedPriority = getDestinationPriority(info.destination)
+        appendAutomationReport(
+            "CANDIDATE_SELECTED", info.origin, info.destination, fare,
+            info.decision,
+            "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 최종 선택. 목적지 우선순위 점수=$selectedPriority, 후보수=${candidates.size}",
+            createFingerprint(info)
+        )
+        candidates.filter { it.second !== info }.forEach { candidate ->
+            appendAutomationReport(
+                "CANDIDATE_NOT_SELECTED", candidate.second.origin, candidate.second.destination,
+                candidate.third, candidate.second.decision,
+                "다른 후보가 최종 선택됨. 선택된 목적지=${info.destination}, 선택된 금액=${fare}원, " +
+                        "이 후보 우선순위=${getDestinationPriority(candidate.second.destination)}, 선택 후보 우선순위=$selectedPriority",
+                createFingerprint(candidate.second)
+            )
+        }
+
+        if (!card.isEnabled) {
+            refreshCallList()
+            return
+        }
+
+        val clicked = clickNodeOrClickableAncestor(card, root)
+        if (clicked) {
+            Log.w(
+                TAG_ACTION,
+                "${if (instantMode) "즉시 전략" else "선별 전략"} 후보 진입: " +
+                        "${info.origin} → ${info.destination}, ${fare}원"
+            )
+            appendAutomationReport(
+                "DETAIL_ENTER_CLICKED", info.origin, info.destination, fare,
+                info.decision, "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 콜 카드 클릭 성공",
+                createFingerprint(info)
+            )
+            pendingAutoAccept = true
+            pendingSince = System.currentTimeMillis()
+        } else {
+            Log.w(TAG_ACTION, "선정 콜 진입 실패: 다음 감지 주기로 넘깁니다.")
+            appendAutomationReport(
+                "DETAIL_ENTER_FAILED", info.origin, info.destination, fare,
+                info.decision, "조건 통과 후 콜 카드 클릭 실패", createFingerprint(info)
+            )
+            refreshCallList()
+            return
+        }
+        scheduleNextTick()
+    }
+
+    /** 사용자가 플로팅 버튼에서 직접 선택한 콜 처리 전략. */
+    private fun isInstantStrategy(): Boolean {
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+        val configured = preferences.getString("automationStrategy", "INSTANT") ?: "INSTANT"
+        if (configured.equals("SELECTIVE", true)) return false
+
+        // 이전 버전의 AUTO 값은 시간대에 따라 바뀌지 않도록 즉시 모드로 전환한다.
+        if (!configured.equals("INSTANT", true)) {
+            preferences.edit().putString("automationStrategy", "INSTANT").apply()
+        }
+        return true
+    }
+
+    /** longDistanceRules 배열에서 목적지 키워드가 먼저 등장한 규칙일수록 우선순위를 높게 본다. */
+    private fun getDestinationPriority(destination: String): Int {
+        val normalized = normalizeBlacklistText(destination)
+        val rules = getLongDistanceRules()
+        val matchedIndex = rules.indexOfFirst { rule ->
+            rule.destination.split(',', '，').map { normalizeBlacklistText(it) }
+                .filter { it.isNotBlank() }
+                .any { normalized.contains(it) }
+        }
+        return if (matchedIndex < 0) 0 else rules.size - matchedIndex
+    }
+
+    private fun clickNodeOrClickableAncestor(
+        node: AccessibilityNodeInfo,
+        root: AccessibilityNodeInfo
+    ): Boolean {
+        if (node.isClickable && node.isEnabled &&
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        ) return true
+        val parent = findClickableAncestor(node, root, 1.0f) ?: return false
+        return parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    /** 상단 팝업 콜 감지 및 블랙리스트 즉시 닫기. true면 팝업 처리 중이므로 목록 동작을 잠시 멈춘다. */
+    private fun inspectTopPopup(
+        root: AccessibilityNodeInfo,
+        allowAction: Boolean
+    ): Boolean {
+        val popupNode = findTopPopupNode(root) ?: run {
+            lastPopupFingerprint = ""
+            lastPopupActionFingerprint = ""
+            popupActionInProgress = false
+            return false
+        }
+        val info = analyzeCall(popupNode) ?: return false
+        val fingerprint = createFingerprint(info)
+        val bounds = Rect()
+        popupNode.getBoundsInScreen(bounds)
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+
+        // 상단 팝업은 화면 상단 55% 안에 있는 독립 콜 블록만 인정한다.
+        if (bounds.isEmpty || bounds.top > rootBounds.top + rootBounds.height() * 0.55f) return false
+
+        if (fingerprint != lastPopupFingerprint) {
+            lastPopupFingerprint = fingerprint
+            Log.d(TAG_ACTION, "상단 팝업 감지: ${info.origin} → ${info.destination}, " +
+                    "${info.fare ?: 0}원, 판정=${info.decision}")
+        }
+
+        if (!allowAction || !automationEnabled) return true
+
+        if (info.decision.contains("블랙리스트")) {
+            if (fingerprint == lastPopupActionFingerprint) return false
+            val dismissed = clickPopupClose(popupNode, bounds)
+            lastPopupActionFingerprint = fingerprint
+            if (dismissed) {
+                Log.w(TAG_ACTION, "상단 팝업 블랙리스트 감지: X 닫기 동작 실행")
+                popupActionInProgress = true
+                popupActionSince = System.currentTimeMillis()
+                return true
+            }
+            Log.w(TAG_ACTION, "블랙리스트 팝업의 X 접근성 버튼을 찾지 못함. 안전을 위해 임의 좌표 클릭은 하지 않음")
+            return false
+        }
+
+        if (info.decision.startsWith("수락 후보")) {
+            if (fingerprint == lastPopupActionFingerprint) return true
+            val instantMode = isInstantStrategy()
+            if (instantMode) {
+                val accept = findTextNode(popupNode, "수락")
+                val clicked = if (accept != null) {
+                    clickNodeOrClickableAncestor(accept, popupNode)
+                } else {
+                    clickNodeOrClickableAncestor(popupNode, root)
+                }
+                if (clicked) {
+                    lastPopupActionFingerprint = fingerprint
+                    Log.w(TAG_ACTION, "상단 팝업 즉시 전략 콜 선택: ${info.destination}, ${info.fare}원")
+                    appendAutomationReport("POPUP_ACCEPT_CLICKED", info.origin, info.destination, info.fare,
+                        info.decision, "상단 팝업에서 수락/콜 선택 클릭 성공", fingerprint)
+                    pendingAutoAccept = true
+                    pendingSince = System.currentTimeMillis()
+                    popupActionInProgress = true
+                    popupActionSince = pendingSince
+                    return true
+                }
+            }
+            // 선별 전략에서는 팝업도 기록하되 하단 후보 판정을 계속 진행한다.
+            return false
+        }
+        return false
+    }
+
+    private fun findTopPopupNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Int.MAX_VALUE
+
+        fun walk(node: AccessibilityNodeInfo) {
+            val items = mutableListOf<TextItem>()
+            collectTextItems(node, items)
+            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
+            val joined = texts.joinToString(" ")
+            val hasStart = texts.any { it.contains("출발") }
+            val hasDestination = texts.any { it.contains("도착") }
+            val hasFareValue = hasFare(items)
+            val hasDistanceValue = hasDistance(items)
+            val hasTripTime = joined.contains("분운행") || joined.contains("분 운행")
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
+            if (hasStart && hasDestination && hasFareValue && hasDistanceValue &&
+                hasTripTime && !bounds.isEmpty && bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
+                area > 0 && area < bestArea
+            ) {
+                best = node
+                bestArea = area
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+        walk(root)
+        return best
+    }
+
+    private fun clickPopupClose(popup: AccessibilityNodeInfo, popupBounds: Rect): Boolean {
+        fun walk(node: AccessibilityNodeInfo): Boolean {
+            val text = node.text?.toString().orEmpty()
+            val desc = node.contentDescription?.toString().orEmpty()
+            if ((text.contains("닫기") || text == "X" || text == "×" ||
+                        desc.contains("닫기") || desc.contains("close", true) || desc.contains("닫기")) &&
+                node.isEnabled
+            ) {
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+                val parent = node.parent
+                if (parent != null && parent.isClickable && parent.isEnabled &&
+                    parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                ) return true
+            }
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val isSmallTopRight = bounds.width() in 1..(popupBounds.width() / 3).coerceAtLeast(1) &&
+                    bounds.height() in 1..(popupBounds.height() / 2).coerceAtLeast(1) &&
+                    bounds.centerX() > popupBounds.left + popupBounds.width() * 0.72f &&
+                    bounds.centerY() < popupBounds.top + popupBounds.height() * 0.38f
+            if (isSmallTopRight && node.isClickable && node.isEnabled &&
+                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+            ) {
+                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                if (walk(child)) return true
+            }
+            return false
+        }
+        return walk(popup)
+    }
+
+    // --------------------------------------------------
+    // 수락 성공 즉시 자동화 종료
+    // --------------------------------------------------
+
+    private fun stopAutomationAfterAcceptance() {
+        automationEnabled = false
+        refreshCount = 0
+
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .edit()
+            .putBoolean("automationEnabled", false)
+            .apply()
+
+        handler.removeCallbacks(automationRunnable)
+
+        automationScheduled = false
+        pendingAutoAccept = false
+        pendingSince = 0L
+        refreshGestureInProgress = false
+
+        resetScanState("콜 수락 완료 - 자동화 종료")
+
+        updateStopOverlay()
+
+        Log.w(
+            TAG_ACTION,
+            "========== 콜 수락 완료 =========="
+        )
+        Log.w(
+            TAG_ACTION,
+            "수락 버튼 클릭 성공으로 자동화를 자동 정지했습니다. 추가 새로고침 및 탐색은 실행하지 않습니다."
+        )
+    }
+
+    // --------------------------------------------------
+    // 전체 화면 콜 검사
+    // --------------------------------------------------
+
+    private fun scanForwardPage(
+        root: AccessibilityNodeInfo,
+        cards: List<AccessibilityNodeInfo>
+    ) {
+        if (!automationEnabled || scanPhase != ScanPhase.FORWARD) return
+
+        val viewportSignature = buildViewportSignature(cards)
+
+        if (scanLastViewportSignature.isBlank()) {
+            scanLastViewportSignature = viewportSignature
+            scanSameViewportCount = 0
+
+            Log.d(TAG_ACTION, "첫 화면 검사 시작")
+            inspectVisibleCards(cards)
+            swipeCallList(forward = true)
+            return
+        }
+
+        if (viewportSignature != scanLastViewportSignature) {
+            scanPageIndex++
+            scanLastViewportSignature = viewportSignature
+            scanSameViewportCount = 0
+            scanRetryCount = 0
+
+            Log.d(
+                TAG_ACTION,
+                "다음 화면 감지: ${scanPageIndex + 1}번째 화면, " +
+                        "화면 콜 ${cards.size}개"
+            )
+
+            inspectVisibleCards(cards)
+
+            if (scanPageIndex >= SCAN_MAX_PAGES - 1) {
+                Log.w(TAG_ACTION, "최대 탐색 화면 수 도달")
+                finishForwardScan()
+                return
+            }
+
+            swipeCallList(forward = true)
+            return
+        }
+
+        scanSameViewportCount++
+
+        Log.d(
+            TAG_ACTION,
+            "화면 변화 대기: ${scanSameViewportCount}/$SCAN_END_STABLE_COUNT"
+        )
+
+        if (scanSameViewportCount < SCAN_END_STABLE_COUNT) {
+            swipeCallList(forward = true)
+        } else {
+            Log.d(TAG_ACTION, "목록 끝 도달 확인")
+            finishForwardScan()
+        }
+    }
+
+    private fun inspectVisibleCards(cards: List<AccessibilityNodeInfo>) {
+        var affiliateCount = 0
+        var normalCount = 0
+        var eligibleCount = 0
+
+        cards.forEachIndexed { index, card ->
+            val info = analyzeCall(card) ?: return@forEachIndexed
+            val fingerprint = createFingerprint(info)
+
+            if (info.isAffiliate) {
+                affiliateCount++
+            } else {
+                normalCount++
+            }
+
+            if (!info.decision.startsWith("수락 후보")) {
+                return@forEachIndexed
+            }
+
+            val fare = info.fare ?: return@forEachIndexed
+
+            eligibleCount++
+
+            val existing = scanCandidates[fingerprint]
+
+            if (existing == null) {
+                scanCandidates[fingerprint] = ScanCandidate(
+                    fingerprint = fingerprint,
+                    pageIndex = scanPageIndex,
+                    fare = fare,
+                    isWaypoint = info.hasWaypoint
+                )
+            } else if (fare > existing.fare) {
+                existing.fare = fare
+            }
+
+            Log.d(
+                TAG_ACTION,
+                "탐색 후보 ${index + 1}: ${info.origin} → ${info.destination}, " +
+                        "${fare}원, 경유=${info.hasWaypoint}, " +
+                        "추천가=${info.isRecommendedFare}"
+            )
+        }
+
+        Log.d(
+            TAG_ACTION,
+            "화면 검사 완료: 전체=${cards.size}, " +
+                    "제휴=${affiliateCount}, 일반=${normalCount}, " +
+                    "조건충족=${eligibleCount}, 누적후보=${scanCandidates.size}"
+        )
+    }
+
+    private fun buildViewportSignature(
+        cards: List<AccessibilityNodeInfo>
+    ): String {
+        if (cards.isEmpty()) return "EMPTY"
+
+        return cards.mapNotNull { card ->
+            val info = analyzeCall(card) ?: return@mapNotNull null
+
+            createFingerprint(info) + "#" + (info.fare?.toString() ?: "")
+        }.joinToString("||").ifBlank { "EMPTY" }
+    }
+
+    // --------------------------------------------------
+    // 전체 탐색 종료 및 최고 금액 선정
+    // --------------------------------------------------
+
+    private fun finishForwardScan() {
+        if (!automationEnabled) {
+            resetScanState("자동화 OFF")
+            return
+        }
+
+        val best = scanCandidates.values
+            .maxWithOrNull(
+                compareBy<ScanCandidate> { it.fare }
+                    .thenBy { if (it.isWaypoint) 1 else 0 }
+            )
+
+        if (best == null) {
+            Log.d(TAG_ACTION, "조건에 맞는 콜 없음. 새로고침 5회부터 다시 시작합니다.")
+
+            resetScanState("조건 충족 콜 없음")
+            refreshCount = 0
+
+            scheduleNextTick()
+            return
+        }
+
+        scanBestCandidate = best
+        scanPhase = ScanPhase.RETURN
+
+        scanReturnRemaining = (scanPageIndex - best.pageIndex)
+            .coerceAtLeast(0)
+
+        Log.d(TAG_ACTION, "========== 전체 탐색 결과 ==========")
+        Log.d(
+            TAG_ACTION,
+            "최고 금액 콜: ${best.fare}원, " +
+                    "탐색 화면=${scanPageIndex + 1}, " +
+                    "대상 화면=${best.pageIndex + 1}, " +
+                    "되돌아갈 횟수=$scanReturnRemaining"
+        )
+        Log.d(TAG_ACTION, "전체 후보 수=${scanCandidates.size}")
+
+        if (scanReturnRemaining == 0) {
+            verifyAndClickBestCandidate()
+        } else {
+            swipeCallList(forward = false)
+        }
+    }
+
+    // --------------------------------------------------
+    // 최고 금액 콜이 있는 화면으로 복귀
+    // --------------------------------------------------
+
+    private fun scanReturnPage(
+        root: AccessibilityNodeInfo,
+        cards: List<AccessibilityNodeInfo>
+    ) {
+        if (!automationEnabled || scanPhase != ScanPhase.RETURN) return
+
+        if (scanReturnRemaining > 0) {
+            Log.d(
+                TAG_ACTION,
+                "최고 금액 콜 화면으로 복귀 중: 남은 스크롤=$scanReturnRemaining"
+            )
+
+            swipeCallList(forward = false)
+            return
+        }
+
+        verifyAndClickBestCandidate()
+    }
+
+    // --------------------------------------------------
+    // 최종 콜 재확인 후 클릭
+    // --------------------------------------------------
+
+    private fun verifyAndClickBestCandidate() {
+        if (!automationEnabled) {
+            resetScanState("최종 확인 전 자동화 OFF")
+            return
+        }
+
+        val candidate = scanBestCandidate
+
+        if (candidate == null) {
+            refreshCount = 0
+            resetScanState("최종 후보 없음")
+            scheduleNextTick()
+            return
+        }
+
+        val root = rootInActiveWindow
+
+        if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
+            refreshCount = 0
+            resetScanState("최종 확인 중 화면 변경")
+            scheduleNextTick()
+            return
+        }
+
+        val cards = mutableListOf<AccessibilityNodeInfo>()
+        findCallCards(root, cards)
+
+        var matchedCard: AccessibilityNodeInfo? = null
+        var matchedInfo: CallInfo? = null
+
+        for (card in cards) {
+            val info = analyzeCall(card) ?: continue
+
+            if (createFingerprint(info) == candidate.fingerprint) {
+                matchedCard = card
+                matchedInfo = info
+                break
+            }
+        }
+
+        if (matchedCard == null || matchedInfo == null) {
+            Log.w(
+                TAG_ACTION,
+                "최고 금액 콜을 현재 화면에서 찾지 못했습니다. " +
+                        "오수락 방지를 위해 새로고침 5회부터 다시 시작합니다."
+            )
+
+            refreshCount = 0
+            resetScanState("최종 후보 카드 미발견")
+            scheduleNextTick()
+            return
+        }
+
+        val currentInfo = matchedInfo
+        val currentFare = currentInfo.fare
+
+        if (
+            !currentInfo.decision.startsWith("수락 후보") ||
+            currentFare == null ||
+            currentFare != candidate.fare
+        ) {
+            Log.w(
+                TAG_ACTION,
+                "최종 후보 재검사 실패: " +
+                        "판정=${currentInfo.decision}, " +
+                        "현재금액=$currentFare, 저장금액=${candidate.fare}"
+            )
+
+            refreshCount = 0
+            resetScanState("최종 후보 조건 또는 금액 변경")
+            scheduleNextTick()
+            return
+        }
+
+        val card = matchedCard
+
+        if (!card.isClickable || !card.isEnabled) {
+            Log.w(TAG_ACTION, "최종 후보 카드 클릭 불가")
+
+            refreshCount = 0
+            resetScanState("최종 후보 클릭 불가")
+            scheduleNextTick()
+            return
+        }
+
+        val clicked = card.performAction(
+            AccessibilityNodeInfo.ACTION_CLICK
+        )
+
+        if (clicked) {
+            Log.d(
+                TAG_ACTION,
+                "최고 금액 콜 선택 성공: " +
+                        "${currentInfo.origin} → ${currentInfo.destination}, " +
+                        "${currentFare}원"
+            )
+
+            pendingAutoAccept = true
+            pendingSince = System.currentTimeMillis()
+
+            resetScanState("최고 금액 콜 선택 완료")
+            scheduleNextTick()
+        } else {
+            Log.w(TAG_ACTION, "최고 금액 콜 선택 실패")
+
+            refreshCount = 0
+            resetScanState("최고 금액 콜 클릭 실패")
+            scheduleNextTick()
+        }
+    }
+
+    // --------------------------------------------------
+    // 목록 스크롤
+    // --------------------------------------------------
+
+    private fun swipeCallList(forward: Boolean) {
+        if (!automationEnabled || scanGestureInProgress) return
+
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels.toFloat()
+        val height = metrics.heightPixels.toFloat()
+
+        val x = width * 0.50f
+
+        val startY: Float
+        val endY: Float
+
+        if (forward) {
+            startY = height * 0.76f
+            endY = height * 0.30f
+        } else {
+            startY = height * 0.30f
+            endY = height * 0.76f
+        }
+
+        val path = Path().apply {
+            moveTo(x, startY)
+            lineTo(x, endY)
+        }
+
+        val gesture = GestureDescription.Builder()
+            .addStroke(
+                GestureDescription.StrokeDescription(
+                    path,
+                    0L,
+                    SCAN_SWIPE_DURATION
+                )
+            )
+            .build()
+
+        scanGestureInProgress = true
+
+        Log.d(
+            TAG_ACTION,
+            "목록 ${if (forward) "아래쪽 탐색" else "위쪽 복귀"} 스크롤 시작: " +
+                    "X=$x, 시작Y=$startY, 종료Y=$endY"
+        )
+
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(
+                    gestureDescription: GestureDescription?
+                ) {
+                    scanGestureInProgress = false
+
+                    if (!automationEnabled) {
+                        resetScanState("스크롤 완료 전 자동화 OFF")
+                        return
+                    }
+
+                    if (
+                        scanPhase == ScanPhase.RETURN &&
+                        scanReturnRemaining > 0 &&
+                        !forward
+                    ) {
+                        scanReturnRemaining--
+                    }
+
+                    Log.d(TAG_ACTION, "목록 스크롤 동작 완료")
+
+                    scheduleScanTick(SCAN_SETTLE_DELAY)
+                }
+
+                override fun onCancelled(
+                    gestureDescription: GestureDescription?
+                ) {
+                    scanGestureInProgress = false
+
+                    Log.w(TAG_ACTION, "목록 스크롤 동작 취소")
+
+                    if (automationEnabled) {
+                        scheduleScanTick(250L)
+                    }
+                }
+            },
+            handler
+        )
+
+        if (!dispatched) {
+            scanGestureInProgress = false
+            Log.e(TAG_ACTION, "목록 스크롤 명령 전달 실패")
+
+            if (automationEnabled) {
+                scheduleScanTick(300L)
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // 새로고침
+    // --------------------------------------------------
+
+    private fun refreshCallList() {
+        if (!automationEnabled || refreshGestureInProgress) return
+
+        val root = rootInActiveWindow
+
+        if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
+            scheduleNextTick()
+            return
+        }
+
+        val refreshText = findTextNode(root, "새로고침")
+
+        if (refreshText != null) {
+            val bounds = Rect()
+            refreshText.getBoundsInScreen(bounds)
+
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                performRealTouch(
+                    bounds.centerX().toFloat(),
+                    bounds.centerY().toFloat()
+                )
+            } else {
+                Log.w(TAG_ACTION, "새로고침 좌표가 올바르지 않습니다.")
+                scheduleNextTick()
+            }
+        } else {
+            Log.w(TAG_ACTION, "새로고침 텍스트를 찾지 못했습니다.")
+            scheduleNextTick()
+        }
+    }
+
+    private fun performRealTouch(x: Float, y: Float) {
+        if (!automationEnabled || refreshGestureInProgress) return
+
+        val path = Path().apply { moveTo(x, y) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 100L))
+            .build()
+
+        refreshGestureInProgress = true
+        Log.d(TAG_ACTION, "새로고침 터치 명령 전달 시도: X=$x, Y=$y")
+
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(
+                    gestureDescription: GestureDescription?
+                ) {
+                    refreshGestureInProgress = false
+
+                    if (!automationEnabled) return
+
+                    Log.d(TAG_ACTION, "새로고침 터치 완료")
+                    scheduleNextTick()
+                }
+
+                override fun onCancelled(
+                    gestureDescription: GestureDescription?
+                ) {
+                    refreshGestureInProgress = false
+                    Log.w(TAG_ACTION, "새로고침 터치 취소")
+
+                    if (automationEnabled) {
+                        // 실패한 터치는 횟수에 포함하지 않음
+                        scheduleNextTick()
+                    }
+                }
+            },
+            handler
+        )
+
+        if (dispatched) {
+            Log.d(TAG_ACTION, "터치 명령 전달 성공")
+        } else {
+            refreshGestureInProgress = false
+            Log.e(TAG_ACTION, "터치 명령 전달 실패")
+
+            // 실패한 터치는 횟수에 포함하지 않음
+            scheduleNextTick()
+        }
+    }
+
+    // --------------------------------------------------
+    // 빠른 다음 탐색 예약
+    // --------------------------------------------------
+
+    private fun scheduleScanTick(delay: Long) {
+        handler.removeCallbacks(automationRunnable)
+
+        if (!automationEnabled) {
+            automationScheduled = false
+            return
+        }
+
+        automationScheduled = true
+        handler.postDelayed(automationRunnable, delay)
+    }
+
+    private fun scheduleNextTick() {
+        // 설정 화면에서 사용자가 지정한 간격을 그대로 사용
+        val intervalSeconds = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getString("intervalSeconds", "0.5")
+            ?.toDoubleOrNull()
+            ?.coerceIn(0.1, 10.0) ?: 0.5
+
+        handler.removeCallbacks(automationRunnable)
+
+        if (!automationEnabled) {
+            automationScheduled = false
+            return
+        }
+
+        automationScheduled = true
+
+        handler.postDelayed(
+            automationRunnable,
+            (intervalSeconds * 1000).toLong()
+        )
+    }
+
+    // --------------------------------------------------
+    // 화면 텍스트 / 버튼 탐색
+    // --------------------------------------------------
+
+    private fun findTextNode(
+        root: AccessibilityNodeInfo,
+        target: String
+    ): AccessibilityNodeInfo? {
+        val text = root.text?.toString().orEmpty()
+        val description = root.contentDescription?.toString().orEmpty()
+
+        if (text.contains(target) || description.contains(target)) return root
+
+        for (i in 0 until root.childCount) {
+            val child = root.getChild(i) ?: continue
+            val found = findTextNode(child, target)
+            if (found != null) return found
+        }
+
+        return null
+    }
+
+    private fun findClickableAncestor(
+        node: AccessibilityNodeInfo,
+        root: AccessibilityNodeInfo,
+        maxWidthRatio: Float
+    ): AccessibilityNodeInfo? {
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+
+        var parent = node.parent
+        var depth = 0
+
+        while (parent != null && depth < 5) {
+            val bounds = Rect()
+            parent.getBoundsInScreen(bounds)
+
+            val widthRatio = bounds.width().toFloat() /
+                    rootBounds.width().coerceAtLeast(1)
+
+            if (
+                parent.isClickable &&
+                parent.isEnabled &&
+                parent.actionList.any {
+                    it.id == AccessibilityNodeInfo.ACTION_CLICK
+                } &&
+                widthRatio <= maxWidthRatio
+            ) {
+                return parent
+            }
+
+            parent = parent.parent
+            depth++
+        }
+
+        return null
+    }
+
+    private fun logButtonNodes(root: AccessibilityNodeInfo) {
+        val targets = listOf("새로고침", "수락", "닫기")
+        val dump = StringBuilder()
+
+        fun search(node: AccessibilityNodeInfo, depth: Int) {
+            val text = node.text?.toString().orEmpty()
+            val description = node.contentDescription?.toString().orEmpty()
+
+            if (targets.any { text.contains(it) || description.contains(it) }) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+
+                dump.append(
+                    """
+                    버튼 후보 발견
+                    TEXT=[$text]
+                    DESC=[$description]
+                    CLASS=[${node.className}]
+                    CLICKABLE=[${node.isClickable}]
+                    ENABLED=[${node.isEnabled}]
+                    ACTIONS=[${node.actionList}]
+                    BOUNDS=[$bounds]
+                    DEPTH=[$depth]
+
+                    """.trimIndent()
+                ).append('\n')
+
+                var parent = node.parent
+                var parentDepth = 1
+
+                while (parent != null && parentDepth <= 4) {
+                    val parentBounds = Rect()
+                    parent.getBoundsInScreen(parentBounds)
+
+                    dump.append(
+                        """
+                        부모 노드 $parentDepth
+                        CLASS=[${parent.className}]
+                        TEXT=[${parent.text}]
+                        CLICKABLE=[${parent.isClickable}]
+                        ENABLED=[${parent.isEnabled}]
+                        ACTIONS=[${parent.actionList}]
+                        BOUNDS=[$parentBounds]
+
+                        """.trimIndent()
+                    ).append('\n')
+
+                    parent = parent.parent
+                    parentDepth++
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                search(child, depth + 1)
+            }
+        }
+
+        search(root, 0)
+
+        val currentDump = dump.toString()
+
+        if (currentDump.isNotBlank() && currentDump != lastButtonDump) {
+            lastButtonDump = currentDump
+
+            currentDump.lines().forEach {
+                if (it.isNotBlank()) Log.d("BUTTON_DEBUG", it)
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // 콜 카드 탐색
+    // --------------------------------------------------
+
+    private fun findCallCards(
+        node: AccessibilityNodeInfo,
+        result: MutableList<AccessibilityNodeInfo>
+    ) {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(node, items)
+
+        val isCallCard = hasFare(items) && hasDistance(items) && items.size >= 4
+
+        if (!isCallCard) {
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                findCallCards(child, result)
+            }
+            return
+        }
+
+        val childCards = mutableListOf<AccessibilityNodeInfo>()
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            findCallCards(child, childCards)
+        }
+
+        if (childCards.isEmpty()) {
+            result.add(node)
+        } else {
+            result.addAll(childCards)
+        }
+    }
+
+    // --------------------------------------------------
+    // 목적지 블랙리스트 불러오기
+    // --------------------------------------------------
+
+    private fun normalizeBlacklistText(text: String): String {
+        return text
+            .replace('\u00A0', ' ')
+            .replace(" ", "")
+            .trim()
+    }
+
+    private fun getDestinationBlacklist(): List<String> {
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        if (!preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)) {
+            return emptyList()
+        }
+
+        val saved = preferences.getString(PREF_BLACKLIST, "[]") ?: "[]"
+        val words = mutableListOf<String>()
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val word = normalizeBlacklistText(
+                    array.optString(i, "")
+                )
+
+                if (word.isNotBlank()) {
+                    words.add(word)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "목적지 블랙리스트 읽기 실패", e)
+        }
+
+        return words.distinct()
+    }
+
+    // --------------------------------------------------
+    // 출발지별 KM 허용 거리
+    // --------------------------------------------------
+
+    private fun normalizeOriginText(text: String): String {
+        return text
+            .replace('\u00A0', ' ')
+            .replace(" ", "")
+            .trim()
+    }
+
+    private fun getOriginDistanceRules(): List<OriginDistanceRule> {
+        val saved = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getString(PREF_ORIGIN_DISTANCES, "[]") ?: "[]"
+
+        if (saved != lastOriginDistanceSettingsLog) {
+            lastOriginDistanceSettingsLog = saved
+            Log.d(TAG_RESULT, "출발지 거리 원본 설정값: $saved")
+        }
+
+        val rules = mutableListOf<OriginDistanceRule>()
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+
+                val origin = normalizeOriginText(
+                    item.optString("origin", "")
+                )
+
+                val distanceValue = item.optString("distance", "")
+                    .replace("km", "", ignoreCase = true)
+                    .trim()
+                    .toDoubleOrNull()
+
+                if (distanceValue != null && distanceValue >= 0) {
+                    rules.add(
+                        OriginDistanceRule(
+                            origin = origin,
+                            distanceKm = distanceValue
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "출발지별 KM 설정 읽기 실패", e)
+        }
+
+        return rules
+    }
+
+    private fun getAllowedDistanceKm(origin: String): Double {
+        val normalizedOrigin = normalizeOriginText(origin)
+        val rules = getOriginDistanceRules()
+
+        val matchedSpecificRule = if (normalizedOrigin.isNotBlank()) {
+            rules
+                .filter { rule ->
+                    rule.origin.isNotBlank() &&
+                            normalizedOrigin.contains(rule.origin)
+                }
+                .maxByOrNull { it.origin.length }
+        } else {
+            null
+        }
+
+        val defaultRule = rules.lastOrNull {
+            it.origin.isBlank()
+        }
+
+        val selectedRule = matchedSpecificRule ?: defaultRule
+        val allowedDistance = selectedRule?.distanceKm
+            ?: DEFAULT_ORIGIN_DISTANCE
+
+        val settingSource = when {
+            matchedSpecificRule != null ->
+                "특정 출발지 설정 [${matchedSpecificRule.origin}]"
+
+            defaultRule != null ->
+                "공란 출발지 공통 설정"
+
+            else ->
+                "앱 기본값"
+        }
+
+        val message =
+            "출발지 KM 기준: " +
+                    "현재출발지=${normalizedOrigin.ifBlank { "확인 안 됨" }}, " +
+                    "설정방식=$settingSource, " +
+                    "허용거리=${allowedDistance}km"
+
+        if (message != lastOriginDistanceLog) {
+            lastOriginDistanceLog = message
+            Log.d(TAG_RESULT, message)
+        }
+
+        return allowedDistance
+    }
+
+    private fun parseDistanceKm(distance: String): Double? {
+        return Regex(
+            """(\d+(?:\.\d+)?)\s*km""",
+            RegexOption.IGNORE_CASE
+        )
+            .find(distance.trim())
+            ?.groupValues
+            ?.get(1)
+            ?.toDoubleOrNull()
+    }
+
+    // --------------------------------------------------
+    // 출발지 / 목적지 금액 규칙 불러오기
+    // --------------------------------------------------
+
+    private fun getLongDistanceRules(): List<LongDistanceRule> {
+        val saved = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getString("longDistanceRules", "[]") ?: "[]"
+
+        val rules = mutableListOf<LongDistanceRule>()
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+
+                val origin = item.optString("origin", "")
+                    .trim()
+                    .replace(" ", "")
+                    .replace('\u00A0', ' ')
+
+                val destination = item.optString("destination", "")
+                    .trim()
+                    .replace(" ", "")
+                    .replace('\u00A0', ' ')
+
+                val price = item.optString("price").toIntOrNull()
+                val enabled = item.optBoolean("enabled", true)
+
+                if (enabled && price != null && price >= 0) {
+                    rules.add(LongDistanceRule(origin, destination, price))
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "출발지/도착지 설정 읽기 실패", e)
+        }
+
+        return rules
+    }
+
+    // --------------------------------------------------
+    // 콜 조건 분석 및 판정
+    // --------------------------------------------------
+
+    // --------------------------------------------------
+    // 자동화 판정 보고서
+    //  - 같은 콜이 같은 사유로 반복되면 한 번만 기록한다.
+    //  - 금액이나 사유가 바뀌면 새로 기록한다.
+    //  - 같은 사유로 10분 이상 계속 보이면 한 번 더 기록한다.
+    //  - 클릭 같은 행동 기록은 지금처럼 모두 남긴다.
+    //  - 기록은 메모리에 모았다가 2초에 한 번 저장해 속도를 지킨다.
+    // --------------------------------------------------
+
+    private data class ReportMemo(val decision: String, val time: Long)
+
+    private val reportMemos = mutableMapOf<String, ReportMemo>()
+    private var reportBuffer: MutableList<JSONObject>? = null
+    private var lastWrittenReportJson = ""
+    private var reportFlushScheduled = false
+    private val reportFlushRunnable = Runnable { flushReports() }
+
+    // 반복 기록을 줄여도 되는 단계 (판정 결과 기록)
+    private val reportCollapseStages = setOf(
+        "CALL_DECISION",
+        "PARSE_INCOMPLETE",
+        "CANDIDATE_NOT_SELECTED"
+    )
+
+    private val reportRepeatWindowMs = 10 * 60 * 1000L
+    private val reportActionDedupMs = 5000L
+    private val reportFlushDelayMs = 2000L
+    private val reportMaxCount = 500
+
+    private fun loadReportBuffer(): MutableList<JSONObject> {
+        reportBuffer?.let { return it }
+
+        val list = mutableListOf<JSONObject>()
+
+        try {
+            val saved = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getString("automationReports", "[]") ?: "[]"
+
+            lastWrittenReportJson = saved
+
+            val array = JSONArray(saved)
+            for (i in 0 until array.length()) {
+                array.optJSONObject(i)?.let { list.add(it) }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "자동화 보고서 불러오기 실패: ${e.message}")
+        }
+
+        reportBuffer = list
+        return list
+    }
+
+    private fun flushReports() {
+        reportFlushScheduled = false
+        handler.removeCallbacks(reportFlushRunnable)
+
+        val buffer = reportBuffer ?: return
+
+        try {
+            val array = JSONArray()
+            buffer.forEach { array.put(it) }
+
+            val json = array.toString()
+            if (json == lastWrittenReportJson) return
+
+            lastWrittenReportJson = json
+
+            getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .edit()
+                .putString("automationReports", json)
+                .apply()
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "자동화 보고서 저장 실패: ${e.message}")
+        }
+    }
+
+    private fun scheduleReportFlush() {
+        if (reportFlushScheduled) return
+
+        reportFlushScheduled = true
+        handler.postDelayed(reportFlushRunnable, reportFlushDelayMs)
+    }
+
+    /** 자동화 판정 보고서를 DaeriSettings에 보관한다. 콜 수집기 DB와 완전히 분리된다. */
+    private fun appendAutomationReport(
+        stage: String,
+        origin: String = "",
+        destination: String = "",
+        fare: Int? = null,
+        decision: String = "",
+        detail: String = "",
+        fingerprint: String = ""
+    ) {
+        try {
+            val now = System.currentTimeMillis()
+            val collapse = stage in reportCollapseStages
+            val repeatWindow =
+                if (collapse) reportRepeatWindowMs else reportActionDedupMs
+
+            // 같은 콜 + 같은 사유가 이미 기록돼 있으면 건너뛴다.
+            val key = "$stage|$fingerprint"
+            val memo = reportMemos[key]
+
+            if (
+                memo != null &&
+                memo.decision == decision &&
+                now - memo.time < repeatWindow
+            ) return
+
+            // 기억 목록이 너무 커지지 않게 오래된 것부터 정리
+            if (reportMemos.size >= 3000) {
+                reportMemos.entries.removeAll {
+                    now - it.value.time > reportRepeatWindowMs
+                }
+                if (reportMemos.size >= 3000) reportMemos.clear()
+            }
+
+            reportMemos[key] = ReportMemo(decision, now)
+
+            val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+            val item = JSONObject().apply {
+                put("time", now)
+                put("stage", stage)
+                put("origin", origin)
+                put("destination", destination)
+                if (fare != null) put("fare", fare) else put("fare", JSONObject.NULL)
+                put("decision", decision)
+                put("detail", detail)
+                put("fingerprint", fingerprint)
+                put("strategy", prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT")
+            }
+
+            val buffer = loadReportBuffer()
+            buffer.add(item)
+
+            // 기기 저장공간이 무한히 커지지 않도록 최근 500건만 유지
+            while (buffer.size > reportMaxCount) buffer.removeAt(0)
+
+            if (collapse) {
+                scheduleReportFlush()
+            } else {
+                // 클릭 같은 행동 기록은 바로 저장
+                flushReports()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "자동화 보고서 저장 실패: ${e.message}")
+        }
+    }
+
+    private fun analyzeCall(card: AccessibilityNodeInfo): CallInfo? {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(card, items)
+
+        if (!hasFare(items) || !hasDistance(items)) {
+            appendAutomationReport(
+                stage = "PARSE_INCOMPLETE",
+                origin = currentOrigin,
+                decision = "콜 정보 인식 불완전",
+                detail = "금액인식=${hasFare(items)}, 거리인식=${hasDistance(items)}, 화면텍스트=${items.joinToString(" | ") { it.text }.take(700)}"
+            )
+            return null
+        }
+
+        val allText = items.joinToString(" ") { it.text }
+
+        if (allText.contains("콜밭도착")) return null
+
+        val cardBounds = Rect()
+        card.getBoundsInScreen(cardBounds)
+
+        val isAffiliate = allText.contains("제휴")
+        val hasWaypoint = allText.contains("경유")
+        val isRecommendedFare = allText.contains("추천가")
+
+        val fareText = items.map { it.text.trim() }.firstOrNull {
+            Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it)
+        }
+
+        val fare = fareText
+            ?.replace(",", "")
+            ?.replace("원", "")
+            ?.toIntOrNull()
+
+        val distance = items.map { it.text.trim() }.firstOrNull {
+            Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it)
+        }.orEmpty()
+
+        val locationCandidates = items.filter { item ->
+            val centerX = item.bounds.centerX()
+            val centerY = item.bounds.centerY()
+
+            val inMiddleColumn =
+                centerX > cardBounds.left + cardBounds.width() * 0.20 &&
+                        centerX < cardBounds.left + cardBounds.width() * 0.85
+
+            val inUpperArea =
+                centerY < cardBounds.top + cardBounds.height() * 0.65
+
+            val text = item.text.trim()
+
+            val isOtherInformation =
+                text.isBlank() ||
+                        Regex("""^\d+(?:\.\d+)?\s?km$""").matches(text) ||
+                        Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""")
+                            .matches(text) ||
+                        text.contains("제휴") ||
+                        text.contains("경유") ||
+                        text.contains("추천가") ||
+                        text.contains("콜밭도착") ||
+                        text.contains("출발지") ||
+                        text.contains("도착지") ||
+                        text.contains("실제수익") ||
+                        text.contains("분") ||
+                        text.contains("현금") ||
+                        text.contains("카드") ||
+                        text.contains("확정")
+
+            inMiddleColumn && inUpperArea && !isOtherInformation
+        }.distinctBy { it.text.trim() }
+
+        val popupDestination = items.firstNotNullOfOrNull { item ->
+            Regex("""도착\s*[:：]?\s*(.+)""").find(item.text.trim())
+                ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+        }
+        val destination = popupDestination
+            ?: locationCandidates.maxByOrNull { it.text.length }
+                ?.text?.trim()?.replace('\u00A0', ' ')
+                .orEmpty()
+
+        val origin = currentOrigin
+        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        val excludeAffiliate = preferences.getBoolean("excludeAffiliate", true)
+        val recommendedFareEnabled =
+            preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
+
+        val waypointMinPrice = preferences
+            .getString("waypointMinPrice", "0")
+            ?.toIntOrNull()
+            ?.coerceAtLeast(0) ?: 0
+
+        val globalPriceAdjustment = preferences
+            .getString("globalPriceAdjustment", "0")
+            ?.toIntOrNull() ?: 0
+
+        val allRules = getLongDistanceRules()
+
+        val normalizedOrigin = origin
+            .replace(" ", "")
+            .replace('\u00A0', ' ')
+            .trim()
+
+        val normalizedDestination = normalizeBlacklistText(destination)
+
+        val allowedDistanceKm = getAllowedDistanceKm(origin)
+        val actualDistanceKm = parseDistanceKm(distance)
+
+        val isDistanceExceeded = actualDistanceKm != null &&
+                actualDistanceKm > allowedDistanceKm
+
+        val matchedBlacklistWord = getDestinationBlacklist()
+            .firstOrNull { word ->
+                normalizedDestination.contains(word)
+            }
+
+        val originSpecificRules = allRules.filter {
+            it.origin.isNotBlank() &&
+                    normalizedOrigin.isNotBlank() &&
+                    normalizedOrigin.contains(it.origin)
+        }
+
+        val defaultRules = allRules.filter { it.origin.isBlank() }
+
+        fun destinationKeywords(value: String): List<String> {
+            return value
+                .split(',', '，')
+                .map { normalizeBlacklistText(it) }
+                .filter { it.isNotBlank() }
+        }
+
+        fun selectRule(rules: List<LongDistanceRule>): LongDistanceRule? {
+            val specificDestinationRules = rules.filter { rule ->
+                destinationKeywords(rule.destination).any { keyword ->
+                    normalizedDestination.contains(keyword)
+                }
+            }
+
+            val matchedSpecific = specificDestinationRules.maxByOrNull { rule ->
+                destinationKeywords(rule.destination)
+                    .filter { keyword ->
+                        normalizedDestination.contains(keyword)
+                    }
+                    .maxOfOrNull { it.length } ?: 0
+            }
+
+            if (matchedSpecific != null) return matchedSpecific
+
+            return rules.firstOrNull { it.destination.isBlank() }
+        }
+
+        val specificOriginRule = selectRule(originSpecificRules)
+        val defaultRule = selectRule(defaultRules)
+        val matchedRule = specificOriginRule ?: defaultRule
+
+        // 저장된 목적지별 기본 금액은 유지하고, 판정 시에만 전역 조정값을 더한다.
+        // Long으로 계산해 덧셈 오버플로를 방지하고 최종 기준은 0 이상 Int 범위로 제한한다.
+        val adjustedMinPrice = matchedRule?.let { rule ->
+            (rule.minPrice.toLong() + globalPriceAdjustment.toLong())
+                .coerceAtLeast(0L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        }
+
+        val ruleDiagnostic =
+            "규칙 진단: 경유=$hasWaypoint, " +
+                    "경유최소금액=${waypointMinPrice}원, " +
+                    "현재출발지=$normalizedOrigin, " +
+                    "목적지=$normalizedDestination, " +
+                    "출발지규칙=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}, " +
+                    "공통규칙=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}, " +
+                    "최종선택=${matchedRule?.origin}/${matchedRule?.destination}, " +
+                    "목적지기본최소금액=${matchedRule?.minPrice ?: "없음"}원, " +
+                    "전역조정=${if (matchedRule != null) globalPriceAdjustment else 0}원, " +
+                    "최종최소금액=${adjustedMinPrice ?: "없음"}원"
+
+        val ruleDiagnosticKey = listOf(
+            normalizedOrigin,
+            normalizedDestination,
+            distance.replace(" ", ""),
+            isAffiliate.toString(),
+            hasWaypoint.toString(),
+            isRecommendedFare.toString()
+        ).joinToString("|")
+
+        if (lastRuleDiagnosticByCall[ruleDiagnosticKey] != ruleDiagnostic) {
+            if (lastRuleDiagnosticByCall.size >= 500) {
+                lastRuleDiagnosticByCall.clear()
+            }
+
+            lastRuleDiagnosticByCall[ruleDiagnosticKey] = ruleDiagnostic
+
+            Log.d(TAG_RESULT, ruleDiagnostic)
+        }
+
+        val hasAnyDestinationMatch = allRules.any { rule ->
+            rule.destination.isBlank() ||
+                    destinationKeywords(rule.destination).any { keyword ->
+                        normalizedDestination.contains(keyword)
+                    }
+        }
+
+        val decision = when {
+            actualDistanceKm == null ->
+                "제외: 콜 거리 확인 실패"
+
+            isDistanceExceeded ->
+                "제외: 출발지 허용 거리 초과 " +
+                        "(${actualDistanceKm}km / 기준 ${allowedDistanceKm}km)"
+
+            matchedBlacklistWord != null ->
+                "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
+
+            isAffiliate && excludeAffiliate ->
+                "제외: 제휴 콜"
+
+            hasWaypoint && fare == null ->
+                "제외: 경유 콜 금액 확인 실패"
+
+            hasWaypoint && fare!! >= waypointMinPrice ->
+                "수락 후보: 경유 콜 최소 금액 충족"
+
+            hasWaypoint ->
+                "제외: 경유 콜 최소 금액 미달 (기준 ${"%,d".format(waypointMinPrice)}원)"
+
+            matchedRule == null && !hasAnyDestinationMatch ->
+                "제외: 목적지 조건 불일치"
+
+            normalizedOrigin.isBlank() &&
+                    originSpecificRules.isNotEmpty() &&
+                    defaultRule == null ->
+                "제외: 현재 출발지 확인 중"
+
+            matchedRule == null ->
+                "제외: 출발지 조건 불일치"
+
+            fare == null ->
+                "제외: 금액 확인 실패"
+
+            isRecommendedFare && recommendedFareEnabled ->
+                "수락 후보: 추천가 적용 (최소 금액 제한 해제)"
+
+            adjustedMinPrice != null && fare >= adjustedMinPrice ->
+                "수락 후보: 출발지/도착지 및 조정된 최소 금액 조건 충족"
+
+            else ->
+                "제외: 최소 금액 미달 (기준 ${"%,d원".format(adjustedMinPrice ?: matchedRule.minPrice)}원, " +
+                        "기본 ${"%,d원".format(matchedRule.minPrice)}원, " +
+                        "조정 ${if (globalPriceAdjustment > 0) "+" else ""}${"%,d".format(globalPriceAdjustment)}원)"
+        }
+
+        appendAutomationReport(
+            stage = "CALL_DECISION",
+            origin = origin,
+            destination = destination,
+            fare = fare,
+            decision = decision,
+            detail = buildString {
+                append("거리=$distance, 제휴=$isAffiliate, 경유=$hasWaypoint, 추천가=$isRecommendedFare; ")
+                append("블랙리스트=${matchedBlacklistWord ?: "없음"}; ")
+                append("출발지일치=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}; ")
+                append("공통일치=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}; ")
+                append("최종규칙=${matchedRule?.origin}/${matchedRule?.destination}; ")
+                append("기본최소=${matchedRule?.minPrice ?: "없음"}; 조정=$globalPriceAdjustment; 최종최소=${adjustedMinPrice ?: "없음"}; ")
+                append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
+            },
+            fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|")
+        )
+
+        return CallInfo(
+            origin = origin,
+            destination = destination,
+            fare = fare,
+            isAffiliate = isAffiliate,
+            hasWaypoint = hasWaypoint,
+            isRecommendedFare = isRecommendedFare,
+            distance = distance,
+            decision = decision
+        )
+    }
+
+    // --------------------------------------------------
+    // 콜 중복 확인
+    // --------------------------------------------------
+
+    private fun createFingerprint(info: CallInfo): String {
+        val origin = info.origin.replace(" ", "").trim()
+        val destination = info.destination
+            .replace(" ", "")
+            .replace('\u00A0', ' ')
+            .trim()
+
+        return listOf(
+            origin,
+            destination,
+            info.distance.replace(" ", ""),
+            info.isAffiliate.toString(),
+            info.hasWaypoint.toString(),
+            info.isRecommendedFare.toString()
+        ).joinToString("|")
+    }
+
+    private fun formatResult(info: CallInfo, number: Int): String {
+        return """
+            콜 $number
+            출발지: ${info.origin.ifBlank { "내 위치 확인 중" }}
+            도착지: ${info.destination.ifBlank { "도착지 정보 없음" }}
+            금액: ${info.fare?.let { "%,d원".format(it) } ?: "확인 실패"}
+            거리: ${info.distance.ifBlank { "확인 실패" }}
+            제휴: ${if (info.isAffiliate) "있음" else "없음"}
+            경유: ${if (info.hasWaypoint) "있음" else "없음"}
+            추천가: ${if (info.isRecommendedFare) "있음" else "없음"}
+            판정: ${info.decision}
+        """.trimIndent()
+    }
+
+    // --------------------------------------------------
+    // 콜 카드 금액 / 거리 확인
+    // --------------------------------------------------
+
+    private fun hasFare(items: List<TextItem>): Boolean {
+        return items.any {
+            Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""")
+                .matches(it.text.trim())
+        }
+    }
+
+    private fun hasDistance(items: List<TextItem>): Boolean {
+        return items.any {
+            Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it.text.trim())
+        }
+    }
+
+    private fun collectTextItems(
+        node: AccessibilityNodeInfo,
+        result: MutableList<TextItem>
+    ) {
+        val text = node.text?.toString()?.trim().orEmpty()
+        val description = node.contentDescription?.toString()?.trim().orEmpty()
+
+        val bounds = Rect()
+        node.getBoundsInScreen(bounds)
+
+        if (text.isNotBlank()) result.add(TextItem(text, Rect(bounds)))
+        if (description.isNotBlank() && description != text) {
+            result.add(TextItem(description, Rect(bounds)))
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            collectTextItems(child, result)
+        }
+    }
+
+    // --------------------------------------------------
+    // 접근성 화면 구조 로그
+    // --------------------------------------------------
+
+    private fun readNodeTree(
+        node: AccessibilityNodeInfo,
+        builder: StringBuilder,
+        depth: Int,
+        onNodeRead: () -> Unit
+    ) {
+        onNodeRead()
+
+        val indent = "  ".repeat(depth)
+        val className = node.className?.toString() ?: ""
+        val viewId = node.viewIdResourceName ?: ""
+        val text = node.text?.toString() ?: ""
+        val description = node.contentDescription?.toString() ?: ""
+
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+
+        builder.append(
+            "$indent CLASS=[$className] ID=[$viewId] " +
+                    "TEXT=[$text] DESC=[$description] " +
+                    "BOUNDS=[$rect] CLICKABLE=[${node.isClickable}] " +
+                    "ENABLED=[${node.isEnabled}] ACTIONS=[${node.actionList}]\n"
+        )
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            readNodeTree(child, builder, depth + 1, onNodeRead)
+        }
+    }
+
+    // --------------------------------------------------
+    // 서비스 종료
+    // --------------------------------------------------
+
+    override fun onInterrupt() {
+        handler.removeCallbacks(automationRunnable)
+        handler.removeCallbacks(settingsRefreshRunnable)
+
+        automationScheduled = false
+        refreshGestureInProgress = false
+        refreshCount = 0
+        pendingAutoAccept = false
+        pendingSince = 0L
+        popupActionInProgress = false
+
+        resetScanState("접근성 서비스 중단")
+        flushReports()
+
+        hideExitTargetOverlay()
+        Log.d("DaeriManager", "접근성 서비스 중단")
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(automationRunnable)
+        handler.removeCallbacks(settingsRefreshRunnable)
+
+        registeredPreferences?.unregisterOnSharedPreferenceChangeListener(
+            preferenceChangeListener
+        )
+        registeredPreferences = null
+
+        automationScheduled = false
+        refreshGestureInProgress = false
+        refreshCount = 0
+        pendingAutoAccept = false
+        pendingSince = 0L
+        popupActionInProgress = false
+
+        resetScanState("서비스 종료")
+        flushReports()
+
+        hideExitTargetOverlay()
+        removeStopOverlay()
+
+        super.onDestroy()
+    }
+}

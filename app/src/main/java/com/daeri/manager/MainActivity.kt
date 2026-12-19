@@ -1,0 +1,2703 @@
+
+package com.daeri.manager
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.ColorFilter
+import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.text.DecimalFormat
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val ACCESS_KEY = "MT20261117"
+        private const val SETTINGS_FORMAT = "DaeriManagerSettings"
+        private const val SETTINGS_VERSION = 1
+        private const val PREF_RECOMMENDED_FARE = "recommendedFareEnabled"
+        private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
+        private const val PREF_BLACKLIST = "destinationBlacklist"
+        private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+
+        private const val DEFAULT_ACCEPTANCE_DISTANCE = "3.0"
+        private const val MIN_ACCEPTANCE_DISTANCE = 0.1
+        private const val MAX_ACCEPTANCE_DISTANCE = 100.0
+
+        private const val CHECKBOX_BLUE = 0xFF246BCE.toInt()
+        private const val CHECKBOX_TEXT = 0xFF26374A.toInt()
+    }
+
+    private var accessibilityDialogShowing = false
+    private var loginDialogShowing = false
+    private var isLoadingSettings = false
+
+    private lateinit var preferences: SharedPreferences
+    private lateinit var intervalInput: EditText
+    private lateinit var waypointMinPriceInput: EditText
+    private lateinit var globalPriceAdjustmentInput: EditText
+    private lateinit var groupsContainer: LinearLayout
+
+    private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
+    private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
+
+    private data class DestinationViews(
+        val row: LinearLayout,
+        val enabled: CheckBox,
+        val destination: EditText,
+        val price: EditText
+    )
+
+    private data class GroupViews(
+        val container: LinearLayout,
+        val origin: EditText,
+        val acceptanceDistance: EditText,
+        val destinationsContainer: LinearLayout,
+        val destinationsToggle: Button,
+        val destinations: MutableList<DestinationViews>
+    )
+
+    private data class DestinationPreset(
+        var name: String,
+        var destinations: MutableList<String>
+    )
+
+    private val groups = mutableListOf<GroupViews>()
+
+    // 삭제 버튼: 원래 버튼 모양과 크기는 그대로 두고 색만 빨갛게
+    private fun styleDeleteButton(button: Button) {
+        button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            android.graphics.Color.parseColor("#D32F2F")
+        )
+        button.setTextColor(android.graphics.Color.WHITE)
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun normalizeOrigin(value: String): String =
+        value.replace(" ", "").replace('\u00A0', ' ').trim()
+
+    // --------------------------------------------------
+    // 체크박스 직접 그리기
+    // --------------------------------------------------
+
+    private inner class CheckboxIconDrawable(
+        private val iconSize: Int,
+        private val blue: Int
+    ) : Drawable() {
+
+        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun draw(canvas: Canvas) {
+            val bounds = bounds
+
+            val size = minOf(
+                iconSize,
+                bounds.width(),
+                bounds.height()
+            )
+
+            if (size <= 0) return
+
+            val left = bounds.left + (bounds.width() - size) / 2f
+            val top = bounds.top + (bounds.height() - size) / 2f
+
+            val rect = RectF(
+                left,
+                top,
+                left + size,
+                top + size
+            )
+
+            val checked = state.contains(android.R.attr.state_checked)
+
+            backgroundPaint.style = Paint.Style.FILL
+            backgroundPaint.color =
+                if (checked) blue else Color.WHITE
+
+            canvas.drawRoundRect(
+                rect,
+                dp(4).toFloat(),
+                dp(4).toFloat(),
+                backgroundPaint
+            )
+
+            if (checked) {
+                checkPaint.style = Paint.Style.STROKE
+                checkPaint.color = Color.WHITE
+                checkPaint.strokeWidth = dp(2).toFloat()
+                checkPaint.strokeCap = Paint.Cap.ROUND
+                checkPaint.strokeJoin = Paint.Join.ROUND
+
+                val path = Path().apply {
+                    moveTo(left + size * 0.23f, top + size * 0.52f)
+                    lineTo(left + size * 0.43f, top + size * 0.70f)
+                    lineTo(left + size * 0.78f, top + size * 0.31f)
+                }
+
+                canvas.drawPath(path, checkPaint)
+            } else {
+                backgroundPaint.style = Paint.Style.STROKE
+                backgroundPaint.color = blue
+                backgroundPaint.strokeWidth = dp(2).toFloat()
+
+                canvas.drawRoundRect(
+                    rect,
+                    dp(4).toFloat(),
+                    dp(4).toFloat(),
+                    backgroundPaint
+                )
+            }
+        }
+
+        override fun isStateful(): Boolean = true
+
+        override fun onStateChange(state: IntArray): Boolean {
+            invalidateSelf()
+            return true
+        }
+
+        override fun getIntrinsicWidth(): Int = iconSize
+
+        override fun getIntrinsicHeight(): Int = iconSize
+
+        override fun setAlpha(alpha: Int) {
+            backgroundPaint.alpha = alpha
+            checkPaint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            backgroundPaint.colorFilter = colorFilter
+            checkPaint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    // --------------------------------------------------
+    // 체크박스 스타일
+    // --------------------------------------------------
+
+    private fun applyCheckboxStyle(checkBox: CheckBox) {
+        checkBox.setButtonDrawable(null)
+        checkBox.buttonDrawable = null
+
+        checkBox.setCompoundDrawablesRelative(null, null, null, null)
+        checkBox.compoundDrawablePadding = 0
+        checkBox.buttonTintList = null
+
+        checkBox.setButtonDrawable(
+            CheckboxIconDrawable(dp(22), CHECKBOX_BLUE)
+        )
+
+        checkBox.setTextColor(CHECKBOX_TEXT)
+        checkBox.textSize = 13f
+        checkBox.gravity = Gravity.CENTER_VERTICAL
+        checkBox.minHeight = dp(42)
+        checkBox.setPadding(dp(4), dp(4), dp(4), dp(4))
+        checkBox.refreshDrawableState()
+    }
+
+    // --------------------------------------------------
+    // 숫자 콤마 처리
+    // --------------------------------------------------
+
+    private fun cleanNumber(value: String): String =
+        value.replace(",", "").trim()
+
+    private fun formatNumber(value: String): String {
+        val digits = cleanNumber(value).filter { it.isDigit() }
+        if (digits.isEmpty()) return ""
+
+        return try {
+            DecimalFormat("#,###").format(digits.toLong())
+        } catch (e: Exception) {
+            digits
+        }
+    }
+
+    private fun formatSignedNumber(value: String): String {
+        val cleaned = cleanNumber(value)
+        val number = cleaned.toLongOrNull() ?: return "0"
+        val sign = if (number > 0) "+" else if (number < 0) "-" else ""
+        val magnitude = kotlin.math.abs(number)
+        return sign + DecimalFormat("#,###").format(magnitude)
+    }
+
+    private fun addCommaFormatter(editText: EditText) {
+        editText.addTextChangedListener(object : TextWatcher {
+            private var formatting = false
+
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {}
+
+            override fun afterTextChanged(s: Editable?) {
+                if (formatting || s == null) return
+
+                val original = s.toString()
+                val cursor = editText.selectionStart
+                    .coerceAtLeast(0)
+                    .coerceAtMost(original.length)
+
+                val digitsBeforeCursor =
+                    original.substring(0, cursor).count { it.isDigit() }
+
+                val formatted = formatNumber(original)
+                if (original == formatted) return
+
+                formatting = true
+                editText.setText(formatted)
+
+                var newCursor = 0
+                var digitCount = 0
+
+                while (newCursor < formatted.length &&
+                    digitCount < digitsBeforeCursor
+                ) {
+                    if (formatted[newCursor].isDigit()) digitCount++
+                    newCursor++
+                }
+
+                editText.setSelection(newCursor.coerceIn(0, formatted.length))
+                formatting = false
+                saveTextSettings()
+            }
+        })
+
+        val current = editText.text.toString()
+        val formatted = formatNumber(current)
+
+        if (current != formatted) {
+            editText.setText(formatted)
+            editText.setSelection(formatted.length)
+        }
+    }
+
+    // --------------------------------------------------
+    // 초기화 및 파일 선택기
+    // --------------------------------------------------
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        exportSettingsLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json")
+        ) { uri ->
+            if (uri != null) exportSettingsToFile(uri)
+        }
+
+        importSettingsLauncher = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) confirmImportSettings(uri)
+        }
+
+        if (preferences.getBoolean("accessGranted", false)) {
+            showMainScreen()
+        } else {
+            showLoginScreen()
+        }
+    }
+
+    // --------------------------------------------------
+    // 설정 내보내기
+    // --------------------------------------------------
+
+    private fun createSettingsJson(): JSONObject {
+        saveTextSettings()
+
+        val settings = JSONObject().apply {
+            put(
+                "intervalSeconds",
+                preferences.getString("intervalSeconds", "0.5") ?: "0.5"
+            )
+            put(
+                "waypointMinPrice",
+                preferences.getString("waypointMinPrice", "0") ?: "0"
+            )
+            put(
+                "globalPriceAdjustment",
+                preferences.getString("globalPriceAdjustment", "0") ?: "0"
+            )
+            put(
+                "excludeAffiliate",
+                preferences.getBoolean("excludeAffiliate", true)
+            )
+            put(
+                PREF_RECOMMENDED_FARE,
+                preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
+            )
+            put(
+                PREF_BLACKLIST_ENABLED,
+                preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)
+            )
+            put(
+                PREF_BLACKLIST,
+                JSONArray(
+                    preferences.getString(PREF_BLACKLIST, "[]") ?: "[]"
+                )
+            )
+            put(
+                "longDistanceRules",
+                JSONArray(
+                    preferences.getString("longDistanceRules", "[]") ?: "[]"
+                )
+            )
+            put(
+                PREF_ORIGIN_DISTANCES,
+                JSONArray(
+                    preferences.getString(PREF_ORIGIN_DISTANCES, "[]") ?: "[]"
+                )
+            )
+            put(
+                "destinationPresets",
+                JSONArray(
+                    preferences.getString("destinationPresets", "[]") ?: "[]"
+                )
+            )
+        }
+
+        return JSONObject().apply {
+            put("format", SETTINGS_FORMAT)
+            put("version", SETTINGS_VERSION)
+            put("exportedAt", System.currentTimeMillis())
+            put("settings", settings)
+        }
+    }
+
+    private fun startExportSettings() {
+        try {
+            saveTextSettings()
+            exportSettingsLauncher.launch("DaeriManager_설정.json")
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "설정 내보내기를 시작하지 못했습니다.",
+                Toast.LENGTH_LONG
+            ).show()
+            android.util.Log.e("DaeriManager", "설정 내보내기 시작 실패", e)
+        }
+    }
+
+    private fun exportSettingsToFile(uri: Uri) {
+        try {
+            val json = createSettingsJson()
+
+            contentResolver.openOutputStream(uri)?.use { output ->
+                output.write(json.toString(2).toByteArray(Charsets.UTF_8))
+                output.flush()
+            } ?: throw Exception("파일을 저장할 수 없습니다.")
+
+            Toast.makeText(
+                this, "설정 파일을 저장했습니다.", Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this, "설정 저장 실패: ${e.message}", Toast.LENGTH_LONG
+            ).show()
+            android.util.Log.e("DaeriManager", "설정 파일 저장 실패", e)
+        }
+    }
+
+    // --------------------------------------------------
+    // 설정 가져오기
+    // --------------------------------------------------
+
+    private fun startImportSettings() {
+        importSettingsLauncher.launch(
+            arrayOf(
+                "application/json",
+                "text/json",
+                "application/octet-stream"
+            )
+        )
+    }
+
+    private fun confirmImportSettings(uri: Uri) {
+        AlertDialog.Builder(this)
+            .setTitle("설정 가져오기")
+            .setMessage(
+                "가져온 설정으로 현재 설정을 모두 교체할까요?\n\n" +
+                        "출발지, 목적지, 금액, 체크 상태, 블랙리스트, " +
+                        "목적지 그룹 및 기타 설정이 교체됩니다.\n\n" +
+                        "현재 설정을 먼저 내보내 두는 것을 권장합니다."
+            )
+            .setPositiveButton("가져오기") { _, _ ->
+                importSettingsFromFile(uri)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun importSettingsFromFile(uri: Uri) {
+        try {
+            val jsonText = contentResolver.openInputStream(uri)?.use {
+                it.bufferedReader(Charsets.UTF_8).readText()
+            } ?: throw Exception("파일을 읽을 수 없습니다.")
+
+            val root = JSONObject(jsonText)
+
+            if (root.optString("format") != SETTINGS_FORMAT) {
+                throw Exception("DaeriManager 설정 파일이 아닙니다.")
+            }
+
+            if (root.optInt("version", -1) != SETTINGS_VERSION) {
+                throw Exception("지원하지 않는 설정 파일 버전입니다.")
+            }
+
+            val settings = root.optJSONObject("settings")
+                ?: throw Exception("설정 데이터가 없습니다.")
+
+            val rules = settings.optJSONArray("longDistanceRules")
+                ?: throw Exception("출발지 및 목적지 데이터가 없습니다.")
+
+            val presets = settings.optJSONArray("destinationPresets") ?: JSONArray()
+
+            for (i in 0 until rules.length()) {
+                val item = rules.optJSONObject(i)
+                    ?: throw Exception("출발지 설정 데이터가 올바르지 않습니다.")
+
+                if (
+                    item.optString("origin", "").length > 500 ||
+                    item.optString("destination", "").length > 500 ||
+                    item.optString("price", "").length > 30
+                ) {
+                    throw Exception("설정 데이터의 길이가 올바르지 않습니다.")
+                }
+            }
+
+            for (i in 0 until presets.length()) {
+                val item = presets.optJSONObject(i)
+                    ?: throw Exception("목적지 그룹 데이터가 올바르지 않습니다.")
+
+                if (item.optString("name", "").length > 200) {
+                    throw Exception("목적지 그룹 이름이 너무 깁니다.")
+                }
+            }
+
+            // 출발지별 자동 수락 거리
+            // 구버전 설정 파일에는 항목이 없을 수 있으므로 빈 배열 허용
+            val distanceArray =
+                settings.optJSONArray(PREF_ORIGIN_DISTANCES) ?: JSONArray()
+
+            val validatedDistances = JSONArray()
+            val seenOrigins = mutableSetOf<String>()
+
+            for (i in 0 until distanceArray.length()) {
+                val item = distanceArray.optJSONObject(i)
+                    ?: throw Exception("출발지 거리 설정 데이터가 올바르지 않습니다.")
+
+                val origin = item.optString("origin", "").trim()
+                val distanceText = item.optString(
+                    "distance",
+                    item.optString("distanceKm", DEFAULT_ACCEPTANCE_DISTANCE)
+                ).trim()
+
+                if (origin.length > 500) {
+                    throw Exception("출발지 이름이 너무 깁니다.")
+                }
+
+                val distance = distanceText.toDoubleOrNull()
+                    ?: throw Exception("출발지 거리가 올바른 숫자가 아닙니다.")
+
+                if (
+                    !distance.isFinite() ||
+                    distance < MIN_ACCEPTANCE_DISTANCE ||
+                    distance > MAX_ACCEPTANCE_DISTANCE
+                ) {
+                    throw Exception("출발지 거리는 0.1~100km 범위여야 합니다.")
+                }
+
+                val normalizedOrigin = normalizeOrigin(origin)
+
+                if (!seenOrigins.add(normalizedOrigin)) {
+                    throw Exception("같은 출발지의 거리 설정이 중복되어 있습니다.")
+                }
+
+                validatedDistances.put(JSONObject().apply {
+                    put("origin", origin)
+                    put("distance", distance.toString())
+                })
+            }
+
+            val interval = settings.optString("intervalSeconds", "0.5")
+            val waypointPrice = settings.optString("waypointMinPrice", "0")
+            val globalPriceAdjustment =
+                settings.optString("globalPriceAdjustment", "0")
+            val excludeAffiliate = settings.optBoolean("excludeAffiliate", true)
+            val recommendedFareEnabled =
+                settings.optBoolean(PREF_RECOMMENDED_FARE, false)
+
+            val blacklistEnabled =
+                settings.optBoolean(PREF_BLACKLIST_ENABLED, true)
+
+            val blacklistArray =
+                settings.optJSONArray(PREF_BLACKLIST) ?: JSONArray()
+
+            val blacklistWords = mutableListOf<String>()
+
+            for (i in 0 until blacklistArray.length()) {
+                val word = blacklistArray.optString(i, "").trim()
+
+                if (word.length > 100) {
+                    throw Exception("블랙리스트 단어가 너무 깁니다.")
+                }
+
+                if (word.isNotBlank()) {
+                    blacklistWords.add(word)
+                }
+            }
+
+            val intervalNumber = interval.toDoubleOrNull()
+                ?: throw Exception("새로고침 간격이 올바르지 않습니다.")
+
+            if (intervalNumber !in 0.1..10.0) {
+                throw Exception("새로고침 간격은 0.1~10초 범위여야 합니다.")
+            }
+
+            val waypointNumber = cleanNumber(waypointPrice).toIntOrNull()
+                ?: throw Exception("경유 최소 금액이 올바르지 않습니다.")
+
+            if (waypointNumber < 0) {
+                throw Exception("경유 최소 금액은 0 이상이어야 합니다.")
+            }
+
+            val adjustmentNumber = cleanNumber(globalPriceAdjustment).toIntOrNull()
+                ?: throw Exception("전역 금액 조정값이 올바르지 않습니다.")
+
+            preferences.edit()
+                .putString("intervalSeconds", interval)
+                .putString("waypointMinPrice", cleanNumber(waypointPrice))
+                .putString("globalPriceAdjustment", adjustmentNumber.toString())
+                .putBoolean("excludeAffiliate", excludeAffiliate)
+                .putBoolean(PREF_RECOMMENDED_FARE, recommendedFareEnabled)
+                .putBoolean(PREF_BLACKLIST_ENABLED, blacklistEnabled)
+                .putString(
+                    PREF_BLACKLIST,
+                    JSONArray(blacklistWords.distinctBy {
+                        it.replace(" ", "").replace('\u00A0', ' ')
+                    }).toString()
+                )
+                .putString("longDistanceRules", rules.toString())
+                .putString(PREF_ORIGIN_DISTANCES, validatedDistances.toString())
+                .putString("destinationPresets", presets.toString())
+                .apply()
+
+            showMainScreen()
+
+            Toast.makeText(
+                this, "설정을 성공적으로 가져왔습니다.", Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this, "설정 가져오기 실패: ${e.message}", Toast.LENGTH_LONG
+            ).show()
+            android.util.Log.e("DaeriManager", "설정 파일 가져오기 실패", e)
+        }
+    }
+
+    // --------------------------------------------------
+    // 설정 파일 버튼 추가
+    // --------------------------------------------------
+
+    private fun addSettingsTransferButtons() {
+        val parent = groupsContainer.parent as? ViewGroup ?: return
+
+        val transferRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val exportButton = Button(this).apply {
+            text = "설정 내보내기"
+            textSize = 13f
+            minHeight = dp(48)
+            setOnClickListener { startExportSettings() }
+        }
+
+        val importButton = Button(this).apply {
+            text = "설정 가져오기"
+            textSize = 13f
+            minHeight = dp(48)
+            setOnClickListener { startImportSettings() }
+        }
+
+        transferRow.addView(
+            exportButton,
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(4)
+            }
+        )
+        transferRow.addView(
+            importButton,
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginStart = dp(4)
+            }
+        )
+
+        val index = parent.indexOfChild(groupsContainer)
+        parent.addView(
+            transferRow,
+            index + 1,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+    }
+
+    // --------------------------------------------------
+    // 인증 화면
+    // --------------------------------------------------
+
+    private fun showLoginScreen() {
+        if (loginDialogShowing || isFinishing) return
+        loginDialogShowing = true
+
+        val input = EditText(this).apply {
+            hint = "인증키 입력"
+            setSingleLine(true)
+            inputType =
+                android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(
+                input,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(55)
+                )
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("카카오 대리매니저 인증")
+            .setMessage("허가된 사용자만 이용할 수 있습니다.\n인증키를 입력하세요.")
+            .setView(container)
+            .setCancelable(false)
+            .setPositiveButton("인증", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val enteredKey = input.text.toString()
+
+                if (enteredKey.isNotEmpty() &&
+                    secureCompare(enteredKey, ACCESS_KEY)
+                ) {
+                    preferences.edit().putBoolean("accessGranted", true).apply()
+                    loginDialogShowing = false
+                    dialog.dismiss()
+                    showMainScreen()
+                } else {
+                    input.text.clear()
+                    input.error = "인증키가 올바르지 않습니다."
+                }
+            }
+        }
+
+        dialog.setOnDismissListener { loginDialogShowing = false }
+        dialog.show()
+        dialog.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+        )
+    }
+
+    private fun secureCompare(a: String, b: String): Boolean {
+        val digest = MessageDigest.getInstance("SHA-256")
+        return MessageDigest.isEqual(
+            digest.digest(a.toByteArray(Charsets.UTF_8)),
+            digest.digest(b.toByteArray(Charsets.UTF_8))
+        )
+    }
+
+    // --------------------------------------------------
+    // 메인 화면
+    // --------------------------------------------------
+
+    private fun showMainScreen() {
+        isLoadingSettings = true
+
+        setContentView(R.layout.activity_main)
+
+        val startButton = findViewById<Button>(R.id.startButton)
+        val statusText = findViewById<TextView>(R.id.statusText)
+        val excludeAffiliate = findViewById<CheckBox>(R.id.excludeAffiliate)
+        val addGroupButton = findViewById<Button>(R.id.addGroupButton)
+        val helpButton = findViewById<Button>(R.id.helpButton)
+
+        intervalInput = findViewById(R.id.intervalInput)
+        waypointMinPriceInput = findViewById(R.id.waypointMinPriceInput)
+        groupsContainer = findViewById(R.id.groupsContainer)
+
+        globalPriceAdjustmentInput = EditText(this).apply {
+            hint = "예: 1000 또는 -1000"
+            textSize = 15f
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
+            setTextColor(CHECKBOX_TEXT)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setText(
+                formatSignedNumber(
+                    preferences.getString("globalPriceAdjustment", "0") ?: "0"
+                )
+            )
+        }
+
+        val adjustmentSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(6), 0, dp(6))
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "전체 목적지 최소 금액 조정 (원)"
+                    textSize = 14f
+                    setTextColor(CHECKBOX_TEXT)
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(
+                globalPriceAdjustmentInput,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48)
+                )
+            )
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "예: +1,000 입력 시 모든 목적지 기준금액에 1,000원 추가. -1,000은 1,000원 차감. 0은 기존 금액."
+                    textSize = 12f
+                    setTextColor(0xFF666666.toInt())
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        (waypointMinPriceInput.parent as? ViewGroup)?.let { parent ->
+            val index = parent.indexOfChild(waypointMinPriceInput)
+            if (index >= 0) {
+                parent.addView(adjustmentSection, index + 1)
+            }
+        }
+
+        applyCheckboxStyle(excludeAffiliate)
+        excludeAffiliate.isChecked =
+            preferences.getBoolean("excludeAffiliate", true)
+
+        val recommendedFareCheckBox = CheckBox(this).apply {
+            text = "추천가 콜"
+            contentDescription = "추천가 콜 설정"
+            applyCheckboxStyle(this)
+            isChecked = preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
+            refreshDrawableState()
+        }
+
+        val blacklistCheckBox = CheckBox(this).apply {
+            text = "목적지 블랙리스트 사용"
+            contentDescription = "목적지 블랙리스트 설정"
+            applyCheckboxStyle(this)
+            isChecked = preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)
+            refreshDrawableState()
+        }
+
+        val blacklistButton = Button(this).apply {
+            text = "블랙리스트 단어 관리"
+            textSize = 13f
+            minHeight = dp(42)
+            setOnClickListener { showBlacklistEditor() }
+        }
+
+        (excludeAffiliate.parent as? ViewGroup)?.let { parent ->
+            val index = parent.indexOfChild(excludeAffiliate)
+
+            if (index >= 0) {
+                val oldParams = excludeAffiliate.layoutParams
+                val newParams = oldParams?.let {
+                    ViewGroup.LayoutParams(it)
+                } ?: ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+
+                parent.addView(recommendedFareCheckBox, index + 1, newParams)
+                parent.addView(blacklistCheckBox, index + 2, newParams)
+                parent.addView(
+                    blacklistButton,
+                    index + 3,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(44)
+                    )
+                )
+            }
+        }
+
+        intervalInput.setText(preferences.getString("intervalSeconds", "0.5"))
+        waypointMinPriceInput.setText(
+            formatNumber(preferences.getString("waypointMinPrice", "0") ?: "0")
+        )
+
+        addCommaFormatter(waypointMinPriceInput)
+
+        // 저장된 출발지와 목적지 설정을 먼저 복원
+        loadRules()
+
+        // 화면 복원이 끝났으므로 자동 저장 허용
+        isLoadingSettings = false
+
+        // 복원된 설정을 정상적인 형식으로 저장
+        saveTextSettings()
+
+        addSettingsTransferButtons()
+
+        helpButton.setOnClickListener { showHelpDialog() }
+
+        val reportsButton = Button(this).apply {
+            text = "자동화 판정 보고서"
+            textSize = 13f
+            minHeight = dp(44)
+            setOnClickListener { showAutomationReportsDialog() }
+        }
+        (helpButton.parent as? ViewGroup)?.let { parent ->
+            val index = parent.indexOfChild(helpButton)
+            if (index >= 0) {
+                parent.addView(reportsButton, index + 1, ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+                ))
+            }
+        }
+
+        excludeAffiliate.setOnCheckedChangeListener { _, isChecked ->
+            preferences.edit().putBoolean("excludeAffiliate", isChecked).apply()
+
+            Toast.makeText(
+                this,
+                if (isChecked) "제휴 콜 제외: ON" else "제휴 콜 제외: OFF",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        recommendedFareCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            preferences.edit()
+                .putBoolean(PREF_RECOMMENDED_FARE, isChecked)
+                .apply()
+
+            Toast.makeText(
+                this,
+                if (isChecked) "추천가 콜: ON" else "추천가 콜: OFF",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        blacklistCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            preferences.edit()
+                .putBoolean(PREF_BLACKLIST_ENABLED, isChecked)
+                .apply()
+
+            Toast.makeText(
+                this,
+                if (isChecked) "목적지 블랙리스트: ON" else "목적지 블랙리스트: OFF",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        intervalInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                saveTextSettings()
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        globalPriceAdjustmentInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                saveTextSettings()
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        waypointMinPriceInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                saveTextSettings()
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        addGroupButton.setOnClickListener {
+            addGroup("", emptyList())
+            saveTextSettings()
+        }
+
+        startButton.setOnClickListener {
+            saveTextSettings()
+
+            val interval = intervalInput.text.toString().toDoubleOrNull()
+            if (interval == null || interval < 0.1 || interval > 10.0) {
+                Toast.makeText(
+                    this, "갱신 간격은 0.1초~10초로 입력해주세요.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            val waypointMinPrice =
+                cleanNumber(waypointMinPriceInput.text.toString()).toIntOrNull()
+
+            if (waypointMinPrice == null || waypointMinPrice < 0) {
+                Toast.makeText(
+                    this, "경유 콜 최소 금액은 0 이상의 숫자로 입력해주세요.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            val globalPriceAdjustment =
+                cleanNumber(globalPriceAdjustmentInput.text.toString()).toIntOrNull()
+            if (globalPriceAdjustment == null) {
+                Toast.makeText(
+                    this, "전역 금액 조정은 정수로 입력해주세요.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            // 출발지별 자동 수락 거리 검사
+            for (group in groups) {
+                val distanceText =
+                    group.acceptanceDistance.text.toString().trim()
+                val distance = distanceText.toDoubleOrNull()
+
+                if (
+                    distance == null ||
+                    !distance.isFinite() ||
+                    distance < MIN_ACCEPTANCE_DISTANCE ||
+                    distance > MAX_ACCEPTANCE_DISTANCE
+                ) {
+                    val originName =
+                        group.origin.text.toString().trim().ifBlank { "기본 출발지" }
+
+                    Toast.makeText(
+                        this,
+                        "$originName 자동 수락 거리를 0.1~100km로 입력해주세요.",
+                        Toast.LENGTH_LONG
+                    ).show()
+
+                    group.acceptanceDistance.requestFocus()
+                    return@setOnClickListener
+                }
+            }
+
+            var validRuleCount = 0
+
+            for (group in groups) {
+                for (destination in group.destinations) {
+                    val destinationText =
+                        destination.destination.text.toString().trim()
+                    val priceText = cleanNumber(destination.price.text.toString())
+
+                    if (destinationText.isBlank() && priceText.isBlank()) continue
+
+                    val price = priceText.toIntOrNull()
+                    if (price == null || price < 0) {
+                        val message = if (destinationText.isBlank()) {
+                            "전체 도착지 적용 금액을 숫자로 입력해주세요."
+                        } else {
+                            "$destinationText 최소 금액을 숫자로 입력해주세요."
+                        }
+
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+
+                    validRuleCount++
+                }
+            }
+
+            if (validRuleCount == 0) {
+                Toast.makeText(
+                    this, "최소 금액을 하나 이상 입력해주세요.",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@setOnClickListener
+            }
+
+            if (!isAccessibilityEnabled()) {
+                showAccessibilityDialog()
+                return@setOnClickListener
+            }
+
+            preferences.edit().putBoolean("automationEnabled", true).apply()
+            statusText.text = "자동화 실행 설정 완료"
+
+            Toast.makeText(
+                this, "자동화가 시작됩니다. 대리 앱으로 이동하세요.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    // --------------------------------------------------
+    // 목적지 블랙리스트 단어 관리
+    // --------------------------------------------------
+
+    private fun showBlacklistEditor() {
+        val savedWords = mutableListOf<String>()
+
+        try {
+            val saved = preferences.getString(PREF_BLACKLIST, "[]") ?: "[]"
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val word = array.optString(i, "").trim()
+                if (word.isNotBlank()) savedWords.add(word)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("DaeriManager", "블랙리스트 읽기 실패", e)
+        }
+
+        val input = EditText(this).apply {
+            hint = "제외할 도착지 단어를 입력하세요.\n쉼표 또는 줄바꿈으로 구분"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.BLACK)
+            textSize = 15f
+            gravity = Gravity.TOP
+            inputType =
+                android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 5
+            maxLines = 10
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setBackgroundResource(android.R.drawable.edit_text)
+            setText(savedWords.joinToString("\n"))
+        }
+
+        val description = TextView(this).apply {
+            text = "등록된 단어가 도착지에 포함되면 금액과 관계없이 제외합니다.\n" +
+                    "출발지는 검사하지 않습니다.\n\n" +
+                    "예시: 천안, 병천, 목천"
+            textSize = 13f
+            setTextColor(CHECKBOX_TEXT)
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(description)
+            addView(
+                input,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(180)
+                )
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("목적지 블랙리스트 관리")
+            .setView(container)
+            .setPositiveButton("저장", null)
+            .setNegativeButton("취소", null)
+            .setNeutralButton("전체 삭제", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val words = input.text.toString()
+                    .split(Regex("[,，\\n]+"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+
+                if (words.any { it.length > 100 }) {
+                    input.error = "단어는 하나당 100자 이하로 입력해주세요."
+                    return@setOnClickListener
+                }
+
+                val uniqueWords = words.distinctBy {
+                    it.replace(" ", "").replace('\u00A0', ' ')
+                }
+
+                val array = JSONArray()
+                uniqueWords.forEach { array.put(it) }
+
+                preferences.edit()
+                    .putString(PREF_BLACKLIST, array.toString())
+                    .apply()
+
+                Toast.makeText(
+                    this,
+                    "블랙리스트 ${uniqueWords.size}개 저장 완료",
+                    Toast.LENGTH_SHORT
+                ).show()
+
+                dialog.dismiss()
+            }
+
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("블랙리스트 전체 삭제")
+                    .setMessage("등록된 블랙리스트 단어를 모두 삭제할까요?")
+                    .setPositiveButton("삭제") { _, _ ->
+                        preferences.edit()
+                            .putString(PREF_BLACKLIST, "[]")
+                            .apply()
+
+                        Toast.makeText(
+                            this, "블랙리스트를 모두 삭제했습니다.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
+
+        dialog.show()
+    }
+
+    // --------------------------------------------------
+    // 도움말 화면
+    // --------------------------------------------------
+
+    private fun showAutomationReportsDialog() {
+        val raw = preferences.getString("automationReports", "[]") ?: "[]"
+        val reports = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+
+        if (reports.length() == 0) {
+            AlertDialog.Builder(this)
+                .setTitle("자동화 판정 보고서")
+                .setMessage("아직 저장된 판정 기록이 없습니다. 자동화가 콜을 감지하면 여기에 기록됩니다.")
+                .setPositiveButton("확인", null)
+                .show()
+            return
+        }
+
+        fun clean(value: String): String = value.trim().takeUnless {
+            it.isBlank() || it.equals("null", ignoreCase = true) || it == "없음"
+        } ?: ""
+
+        fun isNoRule(value: String): Boolean {
+            val v = value.trim()
+            return v.isBlank() || v.equals("null", ignoreCase = true) ||
+                    v.split('/').all { it.trim().equals("null", ignoreCase = true) || it.isBlank() }
+        }
+
+        fun ruleDescription(rawRule: String, isCommon: Boolean = false): String {
+            if (isNoRule(rawRule)) return "일치하는 규칙 없음"
+            val parts = rawRule.split('/')
+            val origin = parts.getOrNull(0)?.let { clean(it) }.orEmpty()
+            val destination = parts.getOrNull(1)?.let { clean(it) }.orEmpty()
+            val price = parts.getOrNull(2)?.let { clean(it) }.orEmpty()
+            val scope = if (isCommon || origin.isBlank()) "전국 공통" else origin
+            val target = destination.ifBlank { "모든 목적지" }
+            val amount = price.takeIf { it.isNotBlank() }?.let { " · 최소 ${it}원" }.orEmpty()
+            return "$scope / $target$amount"
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(Color.WHITE)
+        }
+
+        val start = (reports.length() - 60).coerceAtLeast(0)
+        var shownCount = 0
+        for (i in reports.length() - 1 downTo start) {
+            val item = reports.optJSONObject(i) ?: continue
+            val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.KOREA)
+                .format(java.util.Date(item.optLong("time")))
+            val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+            val stage = when (item.optString("stage")) {
+                "CALL_DECISION" -> "콜 판정"
+                "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
+                "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
+                "DETAIL_ENTER_CLICKED" -> "상세 화면 진입 시도"
+                "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
+                "POPUP_ACCEPT_CLICKED" -> "팝업 수락 버튼 클릭"
+                "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
+                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
+                else -> item.optString("stage").ifBlank { "판정 기록" }
+            }
+
+            val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+            val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+            val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
+            val detail = item.optString("detail")
+            val values = mutableMapOf<String, String>()
+            Regex("(?:^|[;,])\\s*([^=;,]+?)\\s*=\\s*([^;,]*)").findAll(detail).forEach { match ->
+                values[match.groupValues[1].trim()] = match.groupValues[2].trim()
+            }
+            fun value(key: String): String = values[key].orEmpty()
+            fun yesNo(key: String): String = when (value(key).lowercase(java.util.Locale.ROOT)) {
+                "true" -> "예"
+                "false" -> "아니요"
+                else -> "확인 불가"
+            }
+
+            val decision = item.optString("decision").ifBlank { "판정 내용 없음" }
+            val detailLines = mutableListOf<String>()
+            if (values.containsKey("제휴")) detailLines.add("제휴 콜: ${yesNo("제휴")}")
+            if (values.containsKey("경유")) detailLines.add("경유: ${yesNo("경유")}")
+            if (values.containsKey("추천가")) detailLines.add("추천 요금: ${yesNo("추천가")}")
+
+            if (values.containsKey("블랙리스트")) {
+                val matchedWord = clean(value("블랙리스트"))
+                detailLines.add(if (matchedWord.isBlank()) "블랙리스트: 미확인" else "블랙리스트: 확인 · $matchedWord 일치")
+            }
+
+            if (values.containsKey("출발지일치")) {
+                detailLines.add(
+                    "출발지 전용 규칙: " + if (isNoRule(value("출발지일치"))) "어디서나 출발" else ruleDescription(value("출발지일치"))
+                )
+            }
+            if (values.containsKey("공통일치")) {
+                detailLines.add("전국 공통 규칙: ${ruleDescription(value("공통일치"), true)}")
+            }
+            if (values.containsKey("최종규칙")) {
+                detailLines.add("실제 적용된 규칙: ${ruleDescription(value("최종규칙"))}")
+            }
+
+            val baseMinimum = clean(value("기본최소"))
+            val finalMinimum = clean(value("최종최소"))
+            val adjustment = clean(value("조정"))
+            if (baseMinimum.isNotBlank() || finalMinimum.isNotBlank()) {
+                detailLines.add(
+                    "금액 규칙: 기본 ${baseMinimum.ifBlank { "확인 불가" }}원 · 조정 ${adjustment.ifBlank { "0" }}원 · 최종 ${finalMinimum.ifBlank { "확인 불가" }}원"
+                )
+            } else if (values.containsKey("기본최소")) {
+                detailLines.add("금액 규칙: 적용 없음")
+            }
+
+            if (value("허용거리").isNotBlank()) detailLines.add("허용 거리: ${value("허용거리")}")
+            if (value("실제거리").isNotBlank()) detailLines.add("실제 거리: ${value("실제거리")}")
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    setStroke(dp(1), 0xFFD8DDE5.toInt())
+                    cornerRadius = dp(10).toFloat()
+                }
+            }
+
+            fun addReportText(
+                text: String,
+                color: Int = Color.BLACK,
+                size: Float = 13f,
+                bold: Boolean = false,
+                top: Int = 0
+            ): TextView {
+                return TextView(this).apply {
+                    this.text = text
+                    textSize = size
+                    setTextColor(color)
+                    if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                    if (top > 0) setPadding(0, dp(top), 0, 0)
+                    card.addView(this, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ))
+                }
+            }
+
+            addReportText("[$time] $strategy · $stage", 0xFF687385.toInt(), 11f, true)
+            addReportText(fare, 0xFF202A38.toInt(), 16f, true, 5)
+            if (origin.isNotBlank()) {
+                addReportText("▶ 출발지  $origin", 0xFF65A844.toInt(), 13f, true, 8)
+            }
+            if (destination.isNotBlank()) {
+                addReportText("▶ 도착지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
+            }
+
+            val decisionColor = when {
+                decision.contains("제외") -> 0xFFD93025.toInt()
+                decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF65A844.toInt()
+                else -> 0xFF263238.toInt()
+            }
+            addReportText("★ 판정결과 ★", Color.BLACK, 14f, true, 12)
+            addReportText(decision, decisionColor, 14f, true, 4)
+
+            if (detailLines.isNotEmpty()) {
+                addReportText("▶ 세부판정내역", 0xFF26374A.toInt(), 13f, true, 12)
+                detailLines.forEach { line ->
+                    val splitAt = line.indexOf(':')
+                    val label = if (splitAt >= 0) line.substring(0, splitAt).trim() else line
+                    val result = if (splitAt >= 0) line.substring(splitAt + 1).trim() else ""
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(3), 0, dp(3))
+                    }
+                    val labelView = TextView(this).apply {
+                        text = label
+                        textSize = 12f
+                        setTextColor(0xFF596579.toInt())
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                    }
+                    row.addView(labelView, LinearLayout.LayoutParams(dp(116), ViewGroup.LayoutParams.WRAP_CONTENT))
+                    val resultView = TextView(this).apply {
+                        text = if (result.isBlank()) "-" else ": $result"
+                        textSize = 12f
+                        setTextColor(Color.BLACK)
+                    }
+                    row.addView(resultView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    card.addView(row, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ))
+                }
+            } else if (detail.isNotBlank()) {
+                addReportText("▶ 추가 정보", 0xFF26374A.toInt(), 13f, true, 12)
+                addReportText(detail, 0xFF596579.toInt(), 11f, false, 4)
+            }
+
+            content.addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) })
+            shownCount++
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.WHITE)
+            addView(content)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("자동화 판정 보고서 · 최근 ${shownCount}건")
+            .setView(scroll)
+            .setPositiveButton("닫기", null)
+            .setNeutralButton("기록 삭제") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setMessage("저장된 자동화 판정 보고서를 모두 삭제할까요?")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("삭제") { _, _ ->
+                        preferences.edit().remove("automationReports").apply()
+                        Toast.makeText(this, "자동화 보고서를 삭제했습니다.", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+            .create()
+
+        dialog.setOnShowListener {
+            // 사용자 지정 보고서 영역이 반투명하게 보이지 않도록 완전한 흰색으로 고정
+            dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.WHITE))
+            dialog.window?.setDimAmount(0.35f)
+        }
+        dialog.show()
+    }
+
+    private fun showHelpDialog() {
+        val helpText = """
+━━━━━━━━━━━━━━━━━━━━
+       카카오대리운전 콜관리APP 사용 설명서
+━━━━━━━━━━━━━━━━━━━━
+
+■ 1. 기본 설정 방법
+
+[새로고침 간격]
+콜 목록을 다시 확인하는 간격입니다.
+
+• 0.1초 ~ 10초 입력 가능
+• 기본값은 0.5초
+• 너무 짧게 설정하면 실제 간격은 더 길어질 수 있습니다.
+
+[출발지 설정]
+출발지별로 목적지, 최소 수락 금액, 자동 수락 거리를 설정합니다.
+
+※ 출발지는 손님이 타는 곳이 아니라
+   카카오 앱 화면의 '내 위치'(지금 기사님이 있는 곳)입니다.
+
+예시)
+출발지 (3.0 km): 배방읍
+  불당동 / 18,000
+  두정동 / 15,000
+  천안역 / 13,000
+
+출발지 (4.5 km): 세교리
+  불당동 / 18,000
+  두정동 / 15,000
+
+출발지 옆의 거리는 해당 출발지 그룹의 자동 수락 거리입니다.
+
+• 기본값은 3.0km입니다.
+• 출발지별로 서로 다른 거리를 설정할 수 있습니다.
+• 출발지를 비워둔 그룹의 거리는 기본 자동 수락 거리로 사용합니다.
+• 출발지 그룹이 없거나 별도 설정이 없는 경우 3.0km가 기본값입니다.
+• 이 거리는 카카오 대리 앱의 콜 검색 반경과 별개입니다.
+• 출발지 칸에도 쉼표로 여러 동네를 쓸 수 있습니다.
+  예) 불당, 두정 → 둘 중 하나라도 내 위치에 있으면 적용
+
+[자동 수락 거리 적용 방식]
+• 콜 카드에 적힌 km(내 위치에서 손님까지)가 허용 거리를 넘으면 제외합니다.
+• 허용 거리와 정확히 같으면 통과합니다.
+• 이 검사는 가장 먼저 실행되며 경유 콜, 추천가 콜에도 똑같이 적용됩니다.
+• 내 위치에 여러 설정이 맞으면 더 구체적인(긴) 단어의 설정을 따릅니다.
+
+■ 2. 목적지 설정 방법
+
+목적지는 입력한 글자가 실제 목적지에 포함되는지 확인합니다.
+띄어쓰기는 무시합니다.
+
+• 불당 입력 → 불당동과 일치 가능
+• 두정 입력 → 두정동과 일치 가능
+
+[권역(쉼표로 여러 동네 묶기)]
+목적지 칸에 쉼표로 여러 단어를 쓰면
+그중 하나라도 주소에 있으면 일치합니다.
+금액은 한 번만 입력하면 됩니다.
+
+예) 공수리, 북수리, 북수로 / 15,000
+
+• 쉼표는 , ， 、 ; 모두 사용할 수 있습니다.
+• 단어가 짧으면 엉뚱한 주소에 걸릴 수 있습니다.
+  예) 안서 → 천안서북구에도 걸림 → 안서동으로 쓰세요.
+
+[목적지 공란 + 금액 입력]
+목적지를 비우고 금액만 입력하면 해당 출발지의 모든 목적지에 적용합니다.
+단, 목적지가 구체적으로 맞는 규칙이 있으면 그 규칙이 먼저입니다.
+
+[목적지 그룹 불러오기]
+그룹 안의 단어들이 쉼표로 묶여 한 줄로 추가됩니다.
+금액은 비어 있으니 한 번만 입력하세요.
+
+• 불러온 뒤에 그룹 관리에서 단어를 고쳐도
+  이미 불러온 줄에는 반영되지 않습니다.
+  그 줄을 지우고 다시 불러오세요.
+
+[안전망(넓은 권역)]
+배방 같은 넓은 단어를 가장 낮은 금액으로 한 줄 만들어 두면
+세부 권역에 없는 주소도 받아줍니다.
+반드시 가장 낮은 금액으로 두세요.
+(여러 규칙이 맞으면 금액이 높은 쪽이 적용되기 때문입니다.)
+
+■ 3. 제휴 콜 제외
+
+[제휴 콜 제외 ON]
+제휴 표시가 있는 콜은 제외합니다.
+
+[제휴 콜 제외 OFF]
+제휴 콜도 다른 조건에 따라 판정합니다.
+
+기본값은 ON입니다.
+
+■ 4. 추천가 콜
+
+[추천가 콜 ON]
+콜 카드에 '추천가' 표시가 있고 목적지 조건이 일치하면
+일반 최소 금액보다 낮아도 수락 후보로 판정합니다.
+
+[추천가 콜 OFF]
+추천가 표시가 있어도 일반 최소 금액을 적용합니다.
+
+기본값은 OFF입니다.
+추천가 설정은 목적지 조건을 대신하지 않습니다.
+
+• 건너뛰는 것은 최소 금액뿐입니다.
+• 허용 거리(km), 블랙리스트, 제휴 제외는 그대로 적용됩니다.
+• 안전망에 걸리는 주소도 규칙이 있는 목적지이므로
+  추천가 ON이면 최소 금액 없이 수락 후보가 됩니다.
+
+■ 5. 목적지 블랙리스트
+
+[목적지 블랙리스트 사용 ON]
+등록한 단어가 도착지에 포함되면 금액과 관계없이 제외합니다.
+
+[목적지 블랙리스트 사용 OFF]
+등록한 단어가 있어도 다른 조건으로 판정합니다.
+
+• 여러 단어 등록 가능
+• 쉼표 또는 줄바꿈으로 구분
+• 출발지는 검사하지 않고 도착지만 검사
+• 기본값은 ON
+
+예시)
+천안
+병천
+목천
+
+목적지가 '천안시 목천읍'이면 목천이 포함되어 제외됩니다.
+
+블랙리스트는 허용 거리 검사 다음에,
+제휴, 경유, 추천가, 일반 금액 규칙보다 먼저 적용됩니다.
+
+■ 6. 경유 콜 최소 금액
+
+경유 콜은 일반 출발지·목적지 금액 규칙과 별도로 판정합니다.
+
+• 0원: 경유 콜 금액 제한 없음
+• 20,000원: 20,000원 이상인 경유 콜만 수락 후보
+• 입력한 금액보다 낮으면 경유 콜은 제외됩니다.
+
+경유 콜 판정 순서:
+1) 콜 거리가 허용 km 이하인지 확인
+2) 목적지 블랙리스트 확인
+3) 제휴 콜 제외가 ON이고 제휴 콜이면 제외
+4) 경유 콜인지 확인
+5) 경유 콜 금액이 설정한 최소 금액 이상인지 확인
+6) 금액 조건을 통과하면 수락 후보
+
+경유 콜은 일반 출발지·목적지 규칙이나 추천가 예외를 사용하지 않습니다.
+
+■ 7. 콜밭도착 표시
+
+콜 카드에 '콜밭도착' 표시가 있는 항목은 수집과 판정에서 제외합니다.
+자동 수락 후보에도 포함하지 않습니다.
+
+■ 8. 일반 콜 판정 순서
+
+콜 하나는 아래 순서로 확인하며,
+먼저 걸리는 항목에서 결과가 정해집니다.
+
+① 콜 거리(km) 확인 → 허용 거리 초과면 제외
+② 목적지 블랙리스트 확인 → 해당되면 제외
+③ 제휴 콜 확인 → 제휴 제외 ON이면 제외
+④ 경유 콜이면 경유 최소 금액으로만 판정하고 끝
+⑤ 목적지가 어떤 규칙에도 없으면 제외
+⑥ 현재 출발지(내 위치) 확인 후 적용할 규칙 선택
+⑦ 추천가 콜 + 추천가 ON → 수락 후보
+⑧ 금액이 최소 금액 이상이면 수락 후보, 미만이면 제외
+
+[규칙을 고르는 방법]
+• 출발지별 규칙(목적지까지 일치)이 기본 규칙보다 먼저입니다.
+• 출발지별 규칙이 맞아도 목적지가 다르면 기본 규칙으로 넘어갑니다.
+• 목적지가 여러 규칙과 동시에 맞으면
+  최소 금액이 가장 높은 규칙을 적용합니다.
+• 목적지 공란 규칙은 구체적으로 맞는 규칙이 없을 때만 사용합니다.
+• 어떤 규칙에도 안 맞는 주소는 자동 제외됩니다.
+
+■ 9. 자동 수락 과정
+
+① 대리 앱의 콜 목록을 확인합니다.
+② 콜 카드에서 금액, 거리, 출발·도착 관련 글자 등을 읽습니다.
+③ 콜밭도착 표시를 제외합니다.
+④ 허용 거리와 목적지 블랙리스트를 확인합니다.
+⑤ 제휴 여부와 경유 여부를 확인합니다.
+⑥ 설정된 조건으로 판정합니다.
+⑦ 목록 끝까지 넘기며 수락 후보를 모두 모읍니다.
+   그중 금액이 가장 높은 콜을 선택합니다.
+   (금액이 같으면 경유 콜이 먼저)
+⑧ 그 콜이 있는 화면으로 돌아가 다시 확인한 뒤 클릭합니다.
+⑨ 상세 화면에서 수락 버튼을 찾아 누릅니다.
+⑩ 후보가 없으면 새로고침 버튼을 눌러 다시 확인합니다.
+
+경유, 일반 규칙, 추천가, 안전망 사이에 순위는 없습니다.
+수락 후보가 되면 금액만 비교합니다.
+
+상세 화면 진입 후 수락 버튼 대기 시간은 최대 15초입니다.
+
+■ 10. 긴급 정지 버튼
+
+화면의 긴급 정지 버튼으로 자동화를 멈추거나 다시 시작할 수 있습니다.
+버튼 위치는 이동할 수 있으며 위치가 저장됩니다.
+버튼을 화면 하단 X 영역에 놓으면 자동화와 플로팅 버튼을 종료합니다.
+
+■ 11. 콜 중복 확인
+
+이미 확인한 콜은 일정 시간 동안 중복 처리하지 않도록 추적합니다.
+
+콜 구분 정보:
+• 출발지
+• 목적지
+• 거리
+• 제휴 여부
+• 경유 여부
+
+금액이 변경되면 같은 콜도 다시 판정할 수 있습니다.
+추적 정보는 약 5분이 지나면 정리됩니다.
+
+■ 12. 로그 확인
+
+Android Studio Logcat 태그:
+
+CALL_RESULT - 콜 판정 결과와 이유
+AUTO_ACTION - 자동 클릭 및 동작 기록
+CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
+  (속도를 위해 평소에는 꺼져 있습니다)
+
+콜이 왜 제외되었는지 확인할 때는 CALL_RESULT부터 확인하면 됩니다.
+어떤 거리 설정이 적용됐는지는 '출발지 KM 기준'으로 검색하세요.
+
+[제외 메시지 뜻]
+• 콜 거리 확인 실패: 카드의 km 글자를 못 읽음
+• 출발지 허용 거리 초과: 콜이 허용 km보다 멀음
+• 목적지 블랙리스트: 블랙리스트 단어가 있음
+• 제휴 콜: 제휴 제외가 ON
+• 경유 콜 최소 금액 미달: 경유 최소 금액보다 낮음
+• 목적지 조건 불일치: 어떤 규칙에도 없는 주소
+• 현재 출발지 확인 중: 내 위치를 아직 못 읽음
+• 출발지 조건 불일치: 맞는 출발지 규칙이 없음
+• 최소 금액 미달: 해당 규칙의 최소 금액보다 낮음
+
+■ 13. 경우의 수 (예시)
+
+[예시 설정]
+• 허용 거리: 공통 3km / 출발지 세교리는 4km
+• 경유 최소 금액 30,000원
+• 제휴 제외 ON, 블랙리스트 '서울', 추천가 OFF
+• 금액 규칙 (출발지 비움)
+  A: 성정, 두정, 부대동, 부성 / 12,000
+  B: 백석동, 백석3로, 쌍용동, 불당, 성성 / 14,000
+  C: 배방, 공수리, 북수리 / 15,000
+  D(안전망): 동남구, 서북구 / 11,000
+• 출발지별 규칙: 출발지 불당 → 목적지 불당 / 10,000
+
+[거리]
+1) 내 위치 불당, 콜 3.0km
+   → 통과 (허용 3km와 같음)
+2) 내 위치 불당, 콜 3.4km, 두정동 13,000원
+   → 제외 (금액이 충분해도 거리 초과)
+3) 내 위치 세교리, 콜 3.8km
+   → 통과 (세교리는 4km)
+
+[금액 규칙]
+4) 서북구 두정동 13,000원
+   → 수락 후보 (A 12,000원 이상)
+   D도 맞지만 금액이 높은 A를 적용
+5) 서북구 두정동 11,500원
+   → 제외 (A 기준 12,000원 미달)
+6) 서북구 불당동 13,000원
+   → 제외 (B 14,000원과 D 11,000원이 같이 맞아
+      높은 B 적용, 13,000원은 미달)
+7) 동남구 통정1로 28-5, 11,500원
+   → 수락 후보 (동 이름이 없어 D만 맞음)
+8) 아산 배방읍(리 이름 없음) 15,500원
+   → 수락 후보 ('배방'으로 C에 걸림)
+9) 평택시 ○○동 25,000원
+   → 제외 (어떤 규칙에도 없는 주소)
+10) 목적지에 '서울' 포함 40,000원
+   → 제외 (블랙리스트, 금액 무관)
+11) 제휴 콜 두정동 20,000원
+   → 제외 (제휴 제외 ON)
+
+[출발지별 규칙]
+12) 내 위치 불당, 목적지 불당동 10,500원
+   → 수락 후보 (출발지별 10,000원이 기본 B보다 먼저)
+13) 내 위치 불당, 목적지 두정동 13,000원
+   → 수락 후보 (출발지별 규칙은 목적지가 달라서
+      기본 규칙 A 12,000원 적용)
+
+[경유 콜]
+14) 경유 콜, 평택, 32,000원
+   → 수락 후보 (경유 최소 30,000원 이상,
+      목적지 규칙은 보지 않음)
+15) 경유 콜, 두정동, 28,000원
+   → 제외 (일반 규칙으로는 충분해도
+      경유 최소 금액 미달)
+
+[추천가 콜]
+16) 추천가 표시, 두정동 9,000원
+   → 추천가 OFF: 제외 / 추천가 ON: 수락 후보
+17) 추천가 표시, 평택시, 추천가 ON
+   → 제외 (목적지가 어떤 규칙에도 없음)
+
+[후보가 여러 개일 때]
+18) 화면에 두정 13,000원 / 경유 31,000원 / 배방 16,000원
+   → 경유 31,000원 선택 (금액이 가장 높음)
+19) 배방 33,000원 / 경유 33,000원
+   → 경유 먼저 (금액이 같으면 경유 우선)
+
+━━━━━━━━━━━━━━━━━━━━
+          카카오대리운전 콜관리APP
+━━━━━━━━━━━━━━━━━━━━
+        """.trimIndent()
+
+        val textView = TextView(this).apply {
+            text = helpText
+            textSize = 14f
+            setTextColor(android.graphics.Color.BLACK)
+            setBackgroundColor(android.graphics.Color.WHITE)
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            setLineSpacing(dp(4).toFloat(), 1.0f)
+        }
+
+        val scrollView = ScrollView(this).apply {
+            setBackgroundColor(android.graphics.Color.WHITE)
+            isFillViewport = true
+            addView(
+                textView,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(android.graphics.Color.WHITE)
+            addView(
+                scrollView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(520)
+                )
+            )
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("카카오 대리운전 콜관리 도움말")
+            .setView(container)
+            .setPositiveButton("닫기", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawableResource(android.R.color.white)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setTextColor(android.graphics.Color.BLACK)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).textSize = 15f
+        }
+
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.92).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    // --------------------------------------------------
+    // 출발지별 거리 설정 불러오기
+    // --------------------------------------------------
+
+    private fun loadOriginDistances(): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+
+        val saved = preferences.getString(PREF_ORIGIN_DISTANCES, "[]") ?: "[]"
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val origin = normalizeOrigin(item.optString("origin", ""))
+
+                val distanceText = item.optString(
+                    "distance",
+                    item.optString("distanceKm", DEFAULT_ACCEPTANCE_DISTANCE)
+                )
+
+                val distance = distanceText.toDoubleOrNull() ?: continue
+
+                if (
+                    distance.isFinite() &&
+                    distance in MIN_ACCEPTANCE_DISTANCE..MAX_ACCEPTANCE_DISTANCE
+                ) {
+                    result[origin] = distance.toString()
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "DaeriManager",
+                "출발지별 거리 설정 읽기 실패",
+                e
+            )
+        }
+
+        return result
+    }
+
+    // --------------------------------------------------
+    // 기존 출발지 / 목적지 설정 불러오기
+    // --------------------------------------------------
+
+    private fun loadRules() {
+        groupsContainer.removeAllViews()
+        groups.clear()
+
+        val savedDistances = loadOriginDistances()
+
+        val saved = preferences.getString("longDistanceRules", "[]") ?: "[]"
+        val groupedRules =
+            linkedMapOf<String, MutableList<Triple<String, String, Boolean>>>()
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val origin = item.optString("origin", "")
+                val destination = item.optString("destination", "")
+                val price = cleanNumber(item.optString("price", ""))
+                val enabled = item.optBoolean("enabled", true)
+
+                if (destination.isBlank() && price.isBlank()) continue
+
+                groupedRules.getOrPut(origin) { mutableListOf() }
+                    .add(Triple(destination, price, enabled))
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("DaeriManager", "조건 설정 읽기 실패", e)
+        }
+
+        if (groupedRules.isEmpty()) {
+            val oldDestinations =
+                preferences.getString("destination", "불당동, 두정동") ?: ""
+            val oldPrice =
+                cleanNumber(preferences.getString("minPrice", "18000") ?: "18000")
+
+            val priceNumber = oldPrice.toIntOrNull()
+
+            if (priceNumber != null && priceNumber >= 0) {
+                val destinations = oldDestinations
+                    .split(",", "，")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+
+                if (destinations.isNotEmpty()) {
+                    groupedRules[""] = destinations.map {
+                        Triple(it, oldPrice, true)
+                    }.toMutableList()
+                }
+            }
+        }
+
+        if (groupedRules.isEmpty()) {
+            addGroup(
+                "",
+                emptyList(),
+                savedDistances[""] ?: DEFAULT_ACCEPTANCE_DISTANCE
+            )
+        } else {
+            groupedRules.forEach { (origin, destinations) ->
+                val distance = savedDistances[normalizeOrigin(origin)]
+                    ?: DEFAULT_ACCEPTANCE_DISTANCE
+
+                addGroup(origin, destinations, distance)
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // 출발지 그룹 생성
+    // --------------------------------------------------
+
+    private fun addGroup(
+        savedOrigin: String,
+        savedDestinations: List<Triple<String, String, Boolean>>,
+        savedDistanceKm: String = DEFAULT_ACCEPTANCE_DISTANCE
+    ) {
+        val groupContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(14)
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setBackgroundResource(android.R.drawable.dialog_holo_light_frame)
+        }
+
+        // 출발지 제목과 자동 수락 거리를 같은 줄에 배치
+        val originHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val originLabel = TextView(this).apply {
+            text = "출발지 ("
+            textSize = 14f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(android.graphics.Color.BLACK)
+        }
+
+        val distanceInput = EditText(this).apply {
+            hint = "3.0"
+            setHintTextColor(android.graphics.Color.GRAY)
+            setTextColor(android.graphics.Color.BLACK)
+            setSingleLine(true)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            inputType =
+                android.text.InputType.TYPE_CLASS_NUMBER or
+                        android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            minHeight = dp(42)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setBackgroundResource(android.R.drawable.edit_text)
+            setText(savedDistanceKm.ifBlank { DEFAULT_ACCEPTANCE_DISTANCE })
+        }
+
+        val kmLabel = TextView(this).apply {
+            text = "km )"
+            textSize = 14f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(android.graphics.Color.BLACK)
+        }
+
+        originHeaderRow.addView(
+            originLabel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(42)
+            )
+        )
+
+        originHeaderRow.addView(
+            distanceInput,
+            LinearLayout.LayoutParams(dp(62), dp(42)).apply {
+                marginStart = dp(3)
+                marginEnd = dp(3)
+            }
+        )
+
+        originHeaderRow.addView(
+            kmLabel,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(42)
+            )
+        )
+
+        val originInput = createInput("출발지 (전체는 비우기)", savedOrigin)
+
+        val destinationsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val destinationsToggle = Button(this).apply {
+            text = "목적지 접기"
+            textSize = 12f
+            minHeight = dp(40)
+        }
+
+        val presetButton = Button(this).apply {
+            text = "목적지 그룹 불러오기"
+            textSize = 13f
+            minHeight = dp(42)
+        }
+
+        val groupButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val addDestinationButton = Button(this).apply {
+            text = "+ 목적지 추가"
+            textSize = 12f
+            minHeight = dp(40)
+        }
+
+        val removeGroupButton = Button(this).apply {
+            text = "출발지 삭제"
+            textSize = 12f
+            minHeight = dp(40)
+            styleDeleteButton(this)
+        }
+
+        groupButtons.addView(
+            addDestinationButton,
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginEnd = dp(4)
+            }
+        )
+        groupButtons.addView(
+            removeGroupButton,
+            LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginStart = dp(4)
+            }
+        )
+
+        groupContainer.addView(originHeaderRow)
+        groupContainer.addView(
+            originInput,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+            )
+        )
+        groupContainer.addView(destinationsToggle)
+        groupContainer.addView(destinationsContainer)
+        groupContainer.addView(
+            presetButton,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+            ).apply {
+                topMargin = dp(5)
+            }
+        )
+        groupContainer.addView(groupButtons)
+        groupsContainer.addView(groupContainer)
+
+        val group = GroupViews(
+            groupContainer,
+            originInput,
+            distanceInput,
+            destinationsContainer,
+            destinationsToggle,
+            mutableListOf()
+        )
+
+        groups.add(group)
+
+        if (savedDestinations.isEmpty()) {
+            addDestination(group, "", "")
+        } else {
+            savedDestinations.forEach { (destination, price, enabled) ->
+                addDestination(group, destination, price, enabled)
+            }
+        }
+
+        destinationsToggle.setOnClickListener {
+            val willCollapse =
+                destinationsContainer.visibility == ViewGroup.VISIBLE
+
+            destinationsContainer.visibility =
+                if (willCollapse) ViewGroup.GONE else ViewGroup.VISIBLE
+
+            destinationsToggle.text = if (willCollapse) {
+                "목적지 펼치기 (${group.destinations.size}개)"
+            } else {
+                "목적지 접기"
+            }
+        }
+
+        addDestinationButton.setOnClickListener {
+            if (destinationsContainer.visibility != ViewGroup.VISIBLE) {
+                destinationsContainer.visibility = ViewGroup.VISIBLE
+                destinationsToggle.text = "목적지 접기"
+            }
+
+            addDestination(group, "", "", true)
+            saveTextSettings()
+        }
+
+        removeGroupButton.setOnClickListener {
+            val originName = originInput.text.toString().trim()
+                .ifBlank { "전체" }
+
+            AlertDialog.Builder(this)
+                .setTitle("출발지 삭제")
+                .setMessage(
+                    "'$originName' 출발지와 그 안의 목적지 " +
+                            "${group.destinations.size}개를 모두 삭제할까요?\n" +
+                            "삭제하면 되돌릴 수 없습니다."
+                )
+                .setPositiveButton("삭제") { _, _ ->
+                    groupsContainer.removeView(groupContainer)
+                    groups.remove(group)
+                    saveTextSettings()
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        }
+
+        presetButton.setOnClickListener { showPresetPicker(group) }
+
+        originInput.addTextChangedListener(createWatcher())
+        distanceInput.addTextChangedListener(createWatcher())
+    }
+
+    // --------------------------------------------------
+    // 목적지 한 줄 추가
+    // --------------------------------------------------
+
+    private fun addDestination(
+        group: GroupViews,
+        savedDestination: String,
+        savedPrice: String,
+        savedEnabled: Boolean = true
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(5)
+            }
+        }
+
+        val enabledCheckBox = CheckBox(this).apply {
+            isChecked = savedEnabled
+            buttonTintList = ColorStateList.valueOf(
+                android.graphics.Color.rgb(45, 110, 190)
+            )
+            setPadding(0, 0, dp(2), 0)
+            contentDescription = "목적지 활성화"
+        }
+
+        val destinationInput = createInput("도착지 (비우면 전체)", savedDestination)
+
+        val priceInput = createInput("금액", formatNumber(savedPrice)).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+
+        addCommaFormatter(priceInput)
+
+        val removeButton = Button(this).apply {
+            text = "삭제"
+            textSize = 11f
+            minHeight = dp(42)
+            minWidth = dp(48)
+        }
+
+        row.addView(enabledCheckBox, LinearLayout.LayoutParams(dp(38), dp(48)))
+
+        row.addView(
+            destinationInput,
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(5)
+            }
+        )
+
+        row.addView(
+            priceInput,
+            LinearLayout.LayoutParams(0, dp(48), 0.8f).apply {
+                marginEnd = dp(4)
+            }
+        )
+
+        row.addView(removeButton, LinearLayout.LayoutParams(dp(58), dp(44)))
+
+        group.destinationsContainer.addView(row)
+
+        val destinationViews = DestinationViews(
+            row, enabledCheckBox, destinationInput, priceInput
+        )
+
+        group.destinations.add(destinationViews)
+
+        destinationInput.addTextChangedListener(createWatcher())
+        priceInput.addTextChangedListener(createWatcher())
+
+        enabledCheckBox.setOnCheckedChangeListener { _, _ ->
+            saveTextSettings()
+        }
+
+        removeButton.setOnClickListener {
+            group.destinationsContainer.removeView(row)
+            group.destinations.remove(destinationViews)
+
+            if (group.destinationsContainer.visibility == ViewGroup.GONE) {
+                group.destinationsToggle.text =
+                    "목적지 펼치기 (${group.destinations.size}개)"
+            }
+
+            saveTextSettings()
+        }
+    }
+
+    // --------------------------------------------------
+    // 목적지 그룹 저장 / 불러오기 / 수정 / 삭제
+    // --------------------------------------------------
+
+    private fun loadPresets(): MutableList<DestinationPreset> {
+        val result = mutableListOf<DestinationPreset>()
+        val saved = preferences.getString("destinationPresets", "[]") ?: "[]"
+
+        try {
+            val array = JSONArray(saved)
+
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val name = item.optString("name", "").trim()
+                val destinations = mutableListOf<String>()
+                val destinationArray = item.optJSONArray("destinations")
+
+                if (destinationArray != null) {
+                    for (j in 0 until destinationArray.length()) {
+                        val destination =
+                            destinationArray.optString(j, "").trim()
+
+                        if (destination.isNotBlank()) {
+                            destinations.add(destination)
+                        }
+                    }
+                }
+
+                if (name.isNotBlank() && destinations.isNotEmpty()) {
+                    result.add(DestinationPreset(name, destinations))
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("DaeriManager", "목적지 그룹 읽기 실패", e)
+        }
+
+        return result
+    }
+
+    private fun savePresets(presets: List<DestinationPreset>) {
+        val array = JSONArray()
+
+        presets.forEach { preset ->
+            val destinations = JSONArray()
+            preset.destinations.forEach { destinations.put(it) }
+
+            array.put(JSONObject().apply {
+                put("name", preset.name)
+                put("destinations", destinations)
+            })
+        }
+
+        preferences.edit()
+            .putString("destinationPresets", array.toString())
+            .apply()
+    }
+
+    private fun showPresetPicker(group: GroupViews) {
+        val presets = loadPresets()
+        val builder = AlertDialog.Builder(this)
+            .setTitle("불러올 목적지 그룹 선택")
+
+        if (presets.isEmpty()) {
+            builder.setMessage(
+                "저장된 목적지 그룹이 없습니다.\n먼저 목적지 그룹을 만들어주세요."
+            )
+        } else {
+            builder.setItems(presets.map { it.name }.toTypedArray()) { _, which ->
+                val selected = presets[which]
+
+                // 그룹 안의 단어들을 쉼표로 묶어 한 줄로 불러옴 (금액은 한 번만 입력)
+                val joined = selected.destinations
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString(", ")
+
+                val normalizedJoined = joined.replace(" ", "")
+
+                val alreadyAdded = group.destinations.any {
+                    it.destination.text.toString()
+                        .replace(" ", "").trim() == normalizedJoined
+                }
+
+                if (joined.isBlank() || alreadyAdded) {
+                    Toast.makeText(
+                        this,
+                        "이미 등록된 목적지입니다.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    addDestination(group, joined, "")
+                    saveTextSettings()
+
+                    Toast.makeText(
+                        this,
+                        "${selected.name}: 한 줄로 추가 완료. 금액을 입력하세요.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        builder.setPositiveButton("닫기", null)
+        builder.setNeutralButton("그룹 관리") { _, _ ->
+            showPresetManager()
+        }
+        builder.show()
+    }
+
+    private fun showPresetManager() {
+        val presets = loadPresets()
+        val builder = AlertDialog.Builder(this)
+            .setTitle("목적지 그룹 관리")
+
+        if (presets.isNotEmpty()) {
+            builder.setItems(
+                presets.map { "${it.name}  (${it.destinations.size}개)" }.toTypedArray()
+            ) { _, which ->
+                showPresetEditor(which)
+            }
+        } else {
+            builder.setMessage(
+                "아직 저장된 목적지 그룹이 없습니다.\n새 그룹을 만들어보세요."
+            )
+        }
+
+        builder.setPositiveButton("새 그룹 만들기") { _, _ ->
+            showPresetEditor(null)
+        }
+
+        builder.setNegativeButton("닫기", null)
+        builder.show()
+    }
+
+    private fun showPresetEditor(index: Int?) {
+        val presets = loadPresets()
+        val editing = index != null && index in presets.indices
+        val existing = if (editing) presets[index!!] else null
+
+        val nameInput = createInput(
+            "그룹 이름 (예: 서북구 천안)", existing?.name ?: ""
+        )
+
+        val destinationsInput = EditText(this).apply {
+            hint = "목적지를 입력하세요.\n쉼표 또는 줄바꿈으로 구분하면 됩니다."
+            setHintTextColor(android.graphics.Color.GRAY)
+            setTextColor(android.graphics.Color.BLACK)
+            textSize = 15f
+            gravity = Gravity.TOP
+            inputType =
+                android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 5
+            maxLines = 8
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setBackgroundResource(android.R.drawable.edit_text)
+            setText(existing?.destinations?.joinToString("\n") ?: "")
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+
+            addView(TextView(this@MainActivity).apply {
+                text = "그룹 이름"
+                textSize = 14f
+            })
+
+            addView(
+                nameInput,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(50)
+                )
+            )
+
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "목적지 목록"
+                    textSize = 14f
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(12)
+                }
+            )
+
+            addView(
+                destinationsInput,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(150)
+                )
+            )
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(if (editing) "목적지 그룹 수정" else "새 목적지 그룹")
+            .setView(container)
+            .setPositiveButton("저장", null)
+            .setNegativeButton("취소", null)
+
+        if (editing) builder.setNeutralButton("삭제", null)
+
+        val dialog = builder.create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = nameInput.text.toString().trim()
+
+                val destinations = destinationsInput.text.toString()
+                    .split(Regex("[,，\\n]+"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinctBy { it.replace(" ", "") }
+
+                if (name.isBlank()) {
+                    nameInput.error = "그룹 이름을 입력해주세요."
+                    return@setOnClickListener
+                }
+
+                if (destinations.isEmpty()) {
+                    destinationsInput.error = "목적지를 하나 이상 입력해주세요."
+                    return@setOnClickListener
+                }
+
+                val duplicate = presets.indices.any {
+                    it != index && presets[it].name == name
+                }
+
+                if (duplicate) {
+                    nameInput.error = "이미 사용 중인 그룹 이름입니다."
+                    return@setOnClickListener
+                }
+
+                val newPreset = DestinationPreset(
+                    name,
+                    destinations.toMutableList()
+                )
+
+                if (editing) {
+                    presets[index!!] = newPreset
+                } else {
+                    presets.add(newPreset)
+                }
+
+                savePresets(presets)
+
+                Toast.makeText(
+                    this, "목적지 그룹이 저장되었습니다.", Toast.LENGTH_SHORT
+                ).show()
+
+                dialog.dismiss()
+                showPresetManager()
+            }
+
+            if (editing) {
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    AlertDialog.Builder(this)
+                        .setTitle("그룹 삭제")
+                        .setMessage("'${existing!!.name}' 그룹을 삭제할까요?")
+                        .setPositiveButton("삭제") { _, _ ->
+                            val latest = loadPresets()
+
+                            if (index!! in latest.indices) {
+                                latest.removeAt(index)
+                                savePresets(latest)
+                            }
+
+                            dialog.dismiss()
+
+                            Toast.makeText(
+                                this, "그룹이 삭제되었습니다.", Toast.LENGTH_SHORT
+                            ).show()
+
+                            showPresetManager()
+                        }
+                        .setNegativeButton("취소", null)
+                        .show()
+                }
+            }
+        }
+
+        dialog.show()
+    }
+
+    // --------------------------------------------------
+    // 입력창 / 자동 저장
+    // --------------------------------------------------
+
+    private fun createInput(hintText: String, value: String): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            setHintTextColor(android.graphics.Color.GRAY)
+            setTextColor(android.graphics.Color.BLACK)
+            setSingleLine(true)
+            textSize = 14f
+            minHeight = dp(48)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setBackgroundResource(android.R.drawable.edit_text)
+            setText(value)
+        }
+    }
+
+    private fun createWatcher(): TextWatcher {
+        return object : TextWatcher {
+            override fun beforeTextChanged(
+                s: CharSequence?, start: Int, count: Int, after: Int
+            ) {}
+
+            override fun onTextChanged(
+                s: CharSequence?, start: Int, before: Int, count: Int
+            ) {
+                saveTextSettings()
+            }
+
+            override fun afterTextChanged(s: Editable?) {}
+        }
+    }
+
+    // --------------------------------------------------
+    // 설정 저장
+    // --------------------------------------------------
+
+    private fun saveTextSettings() {
+        // 앱 실행 중 기존 설정을 복원하는 동안에는 저장하지 않음
+        if (isLoadingSettings) return
+
+        if (!::intervalInput.isInitialized ||
+            !::waypointMinPriceInput.isInitialized ||
+            !::globalPriceAdjustmentInput.isInitialized
+        ) return
+
+        val rulesArray = JSONArray()
+        val distancesArray = JSONArray()
+
+        groups.forEach { group ->
+            val origin = group.origin.text.toString().trim()
+            val distanceText =
+                group.acceptanceDistance.text.toString().trim()
+
+            // 출발지별 자동 수락 거리 저장
+            distancesArray.put(JSONObject().apply {
+                put("origin", origin)
+                put(
+                    "distance",
+                    distanceText.ifBlank { DEFAULT_ACCEPTANCE_DISTANCE }
+                )
+            })
+
+            group.destinations.forEach destinationLoop@{ destination ->
+                val destinationText =
+                    destination.destination.text.toString().trim()
+                val priceText = cleanNumber(destination.price.text.toString())
+
+                if (destinationText.isBlank() && priceText.isBlank()) {
+                    return@destinationLoop
+                }
+
+                rulesArray.put(JSONObject().apply {
+                    put("origin", origin)
+                    put("destination", destinationText)
+                    put("price", priceText)
+                    put("enabled", destination.enabled.isChecked)
+                })
+            }
+        }
+
+        preferences.edit()
+            .putString("destination", "")
+            .putString("minPrice", "0")
+            .putString("intervalSeconds", intervalInput.text.toString())
+            .putString(
+                "waypointMinPrice",
+                cleanNumber(waypointMinPriceInput.text.toString())
+            )
+            .putString(
+                "globalPriceAdjustment",
+                cleanNumber(globalPriceAdjustmentInput.text.toString())
+                    .ifBlank { "0" }
+            )
+            .putString("longDistanceRules", rulesArray.toString())
+            .putString(PREF_ORIGIN_DISTANCES, distancesArray.toString())
+            .apply()
+    }
+
+    // --------------------------------------------------
+    // 접근성 설정
+    // --------------------------------------------------
+
+    private fun isAccessibilityEnabled(): Boolean {
+        val expectedComponent = ComponentName(
+            this, CallAccessibilityService::class.java
+        ).flattenToString()
+
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+
+        return enabledServices.split(":").any {
+            it.equals(expectedComponent, ignoreCase = true)
+        }
+    }
+
+    private fun showAccessibilityDialog() {
+        if (accessibilityDialogShowing || isFinishing) return
+        accessibilityDialogShowing = true
+
+        AlertDialog.Builder(this)
+            .setTitle("접근성 서비스가 꺼져 있습니다")
+            .setMessage(
+                "콜을 읽으려면 DaeriManager 접근성 서비스를 켜야 합니다.\n\n" +
+                        "아래 버튼을 누른 다음 설치된 앱에서 DaeriManager를 찾아 켜주세요."
+            )
+            .setPositiveButton("접근성 설정 열기") { _, _ ->
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+            .setNegativeButton("나중에") { dialog, _ ->
+                dialog.dismiss()
+            }
+            .setOnDismissListener {
+                accessibilityDialogShowing = false
+            }
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (!::preferences.isInitialized) return
+        if (!preferences.getBoolean("accessGranted", false)) return
+
+        val statusText = findViewById<TextView>(R.id.statusText) ?: return
+
+        statusText.text = if (isAccessibilityEnabled()) {
+            "접근성 서비스: 연결됨"
+        } else {
+            "접근성 서비스: 꺼져 있음"
+        }
+
+        if (!isAccessibilityEnabled() && !accessibilityDialogShowing) {
+            showAccessibilityDialog()
+        }
+    }
+}
