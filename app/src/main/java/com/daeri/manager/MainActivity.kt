@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var preferences: SharedPreferences
     private lateinit var intervalInput: EditText
     private lateinit var waypointMinPriceInput: EditText
-    private lateinit var globalPriceAdjustmentInput: EditText
     private lateinit var groupsContainer: LinearLayout
 
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
@@ -249,14 +248,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatSignedNumber(value: String): String {
-        val cleaned = cleanNumber(value)
-        val number = cleaned.toLongOrNull() ?: return "0"
-        val sign = if (number > 0) "+" else if (number < 0) "-" else ""
-        val magnitude = kotlin.math.abs(number)
-        return sign + DecimalFormat("#,###").format(magnitude)
-    }
-
     private fun addCommaFormatter(editText: EditText) {
         editText.addTextChangedListener(object : TextWatcher {
             private var formatting = false
@@ -354,10 +345,6 @@ class MainActivity : AppCompatActivity() {
             put(
                 "waypointMinPrice",
                 preferences.getString("waypointMinPrice", "0") ?: "0"
-            )
-            put(
-                "globalPriceAdjustment",
-                preferences.getString("globalPriceAdjustment", "0") ?: "0"
             )
             put(
                 "excludeAffiliate",
@@ -562,8 +549,6 @@ class MainActivity : AppCompatActivity() {
 
             val interval = settings.optString("intervalSeconds", "0.5")
             val waypointPrice = settings.optString("waypointMinPrice", "0")
-            val globalPriceAdjustment =
-                settings.optString("globalPriceAdjustment", "0")
             val excludeAffiliate = settings.optBoolean("excludeAffiliate", true)
             val recommendedFareEnabled =
                 settings.optBoolean(PREF_RECOMMENDED_FARE, false)
@@ -602,13 +587,9 @@ class MainActivity : AppCompatActivity() {
                 throw Exception("경유 최소 금액은 0 이상이어야 합니다.")
             }
 
-            val adjustmentNumber = cleanNumber(globalPriceAdjustment).toIntOrNull()
-                ?: throw Exception("전역 금액 조정값이 올바르지 않습니다.")
-
             preferences.edit()
                 .putString("intervalSeconds", interval)
                 .putString("waypointMinPrice", cleanNumber(waypointPrice))
-                .putString("globalPriceAdjustment", adjustmentNumber.toString())
                 .putBoolean("excludeAffiliate", excludeAffiliate)
                 .putBoolean(PREF_RECOMMENDED_FARE, recommendedFareEnabled)
                 .putBoolean(PREF_BLACKLIST_ENABLED, blacklistEnabled)
@@ -777,62 +758,6 @@ class MainActivity : AppCompatActivity() {
         waypointMinPriceInput = findViewById(R.id.waypointMinPriceInput)
         groupsContainer = findViewById(R.id.groupsContainer)
 
-        globalPriceAdjustmentInput = EditText(this).apply {
-            hint = "예: 1000 또는 -1000"
-            textSize = 15f
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
-                    android.text.InputType.TYPE_NUMBER_FLAG_SIGNED
-            setTextColor(CHECKBOX_TEXT)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setText(
-                formatSignedNumber(
-                    preferences.getString("globalPriceAdjustment", "0") ?: "0"
-                )
-            )
-        }
-
-        val adjustmentSection = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6), 0, dp(6))
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = "전체 목적지 최소 금액 조정 (원)"
-                    textSize = 14f
-                    setTextColor(CHECKBOX_TEXT)
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-            addView(
-                globalPriceAdjustmentInput,
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(48)
-                )
-            )
-            addView(
-                TextView(this@MainActivity).apply {
-                    text = "예: +1,000 입력 시 모든 목적지 기준금액에 1,000원 추가. -1,000은 1,000원 차감. 0은 기존 금액."
-                    textSize = 12f
-                    setTextColor(0xFF666666.toInt())
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            )
-        }
-
-        (waypointMinPriceInput.parent as? ViewGroup)?.let { parent ->
-            val index = parent.indexOfChild(waypointMinPriceInput)
-            if (index >= 0) {
-                parent.addView(adjustmentSection, index + 1)
-            }
-        }
-
         applyCheckboxStyle(excludeAffiliate)
         excludeAffiliate.isChecked =
             preferences.getBoolean("excludeAffiliate", true)
@@ -968,20 +893,6 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        globalPriceAdjustmentInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(
-                s: CharSequence?, start: Int, count: Int, after: Int
-            ) {}
-
-            override fun onTextChanged(
-                s: CharSequence?, start: Int, before: Int, count: Int
-            ) {
-                saveTextSettings()
-            }
-
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
         waypointMinPriceInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(
                 s: CharSequence?, start: Int, count: Int, after: Int
@@ -1019,16 +930,6 @@ class MainActivity : AppCompatActivity() {
             if (waypointMinPrice == null || waypointMinPrice < 0) {
                 Toast.makeText(
                     this, "경유 콜 최소 금액은 0 이상의 숫자로 입력해주세요.",
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
-
-            val globalPriceAdjustment =
-                cleanNumber(globalPriceAdjustmentInput.text.toString()).toIntOrNull()
-            if (globalPriceAdjustment == null) {
-                Toast.makeText(
-                    this, "전역 금액 조정은 정수로 입력해주세요.",
                     Toast.LENGTH_SHORT
                 ).show()
                 return@setOnClickListener
@@ -2202,6 +2103,39 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
         addCommaFormatter(priceInput)
 
+        val priceMinusButton = Button(this).apply {
+            text = "−"
+            textSize = 18f
+            minWidth = 0
+            minHeight = dp(42)
+            setPadding(0, 0, 0, 0)
+            contentDescription = "최소 금액 1,000원 낮추기"
+        }
+
+        val pricePlusButton = Button(this).apply {
+            text = "+"
+            textSize = 18f
+            minWidth = 0
+            minHeight = dp(42)
+            setPadding(0, 0, 0, 0)
+            contentDescription = "최소 금액 1,000원 높이기"
+        }
+
+        fun adjustDestinationPrice(amount: Long) {
+            val current = cleanNumber(priceInput.text.toString())
+                .toLongOrNull() ?: 0L
+            val updated = (current + amount).coerceIn(0L, Int.MAX_VALUE.toLong())
+            priceInput.setText(formatNumber(updated.toString()))
+            priceInput.setSelection(priceInput.text.length)
+        }
+
+        priceMinusButton.setOnClickListener {
+            adjustDestinationPrice(-1_000L)
+        }
+        pricePlusButton.setOnClickListener {
+            adjustDestinationPrice(1_000L)
+        }
+
         val removeButton = Button(this).apply {
             text = "삭제"
             textSize = 11f
@@ -2221,11 +2155,23 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         row.addView(
             priceInput,
             LinearLayout.LayoutParams(0, dp(48), 0.8f).apply {
-                marginEnd = dp(4)
+                marginEnd = dp(3)
+            }
+        )
+        row.addView(
+            priceMinusButton,
+            LinearLayout.LayoutParams(dp(34), dp(42)).apply {
+                marginEnd = dp(2)
+            }
+        )
+        row.addView(
+            pricePlusButton,
+            LinearLayout.LayoutParams(dp(34), dp(42)).apply {
+                marginEnd = dp(3)
             }
         )
 
-        row.addView(removeButton, LinearLayout.LayoutParams(dp(58), dp(44)))
+        row.addView(removeButton, LinearLayout.LayoutParams(dp(52), dp(44)))
 
         group.destinationsContainer.addView(row)
 
@@ -2584,10 +2530,8 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         if (isLoadingSettings) return
 
         if (!::intervalInput.isInitialized ||
-            !::waypointMinPriceInput.isInitialized ||
-            !::globalPriceAdjustmentInput.isInitialized
+            !::waypointMinPriceInput.isInitialized
         ) return
-
         val rulesArray = JSONArray()
         val distancesArray = JSONArray()
 
@@ -2630,11 +2574,6 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             .putString(
                 "waypointMinPrice",
                 cleanNumber(waypointMinPriceInput.text.toString())
-            )
-            .putString(
-                "globalPriceAdjustment",
-                cleanNumber(globalPriceAdjustmentInput.text.toString())
-                    .ifBlank { "0" }
             )
             .putString("longDistanceRules", rulesArray.toString())
             .putString(PREF_ORIGIN_DISTANCES, distancesArray.toString())
