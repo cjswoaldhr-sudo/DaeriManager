@@ -770,8 +770,10 @@ class MainActivity : AppCompatActivity() {
         excludeAffiliate.isChecked =
             preferences.getBoolean("excludeAffiliate", true)
 
+        excludeAffiliate.text = "제휴콜 제외"
+
         val waypointPriorityCheckBox = CheckBox(this).apply {
-            text = "비제휴 경유콜 우선 수락"
+            text = "경유콜 우선수락"
             contentDescription = "비제휴 경유콜 우선순위 설정"
             applyCheckboxStyle(this)
             isChecked = preferences.getBoolean(PREF_WAYPOINT_PRIORITY, true)
@@ -779,7 +781,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val recommendedFareCheckBox = CheckBox(this).apply {
-            text = "추천가 콜"
+            text = "추천가콜 활성"
             contentDescription = "추천가 콜 설정"
             applyCheckboxStyle(this)
             isChecked = preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
@@ -787,7 +789,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val blacklistCheckBox = CheckBox(this).apply {
-            text = "목적지 블랙리스트 사용"
+            text = "목적지 블랙리스트사용"
             contentDescription = "목적지 블랙리스트 설정"
             applyCheckboxStyle(this)
             isChecked = preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)
@@ -805,24 +807,53 @@ class MainActivity : AppCompatActivity() {
             val index = parent.indexOfChild(excludeAffiliate)
 
             if (index >= 0) {
-                val oldParams = excludeAffiliate.layoutParams
-                val newParams = oldParams?.let {
-                    ViewGroup.LayoutParams(it)
-                } ?: ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                parent.removeView(excludeAffiliate)
+
+                val firstRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val secondRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+
+                val firstCellParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+                val secondCellParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
                 )
 
-                parent.addView(recommendedFareCheckBox, index + 1, newParams)
-                parent.addView(waypointPriorityCheckBox, index + 2, newParams)
-                parent.addView(blacklistCheckBox, index + 3, newParams)
+                firstRow.addView(excludeAffiliate, firstCellParams)
+                firstRow.addView(recommendedFareCheckBox, secondCellParams)
+                secondRow.addView(waypointPriorityCheckBox, firstCellParams)
+                secondRow.addView(blacklistCheckBox, secondCellParams)
+
+                parent.addView(firstRow, index)
+                parent.addView(
+                    secondRow,
+                    index + 1,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(2)
+                    }
+                )
                 parent.addView(
                     blacklistButton,
-                    index + 4,
-                    ViewGroup.LayoutParams(
+                    index + 2,
+                    LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(44)
-                    )
+                    ).apply {
+                        topMargin = dp(4)
+                    }
                 )
             }
         }
