@@ -82,7 +82,8 @@ class CallAccessibilityService : AccessibilityService() {
         val fingerprint: String,
         val pageIndex: Int,
         var fare: Int,
-        val isWaypoint: Boolean
+        val isWaypoint: Boolean,
+        val isAffiliate: Boolean
     )
 
     private enum class ScanPhase {
@@ -1080,10 +1081,10 @@ class CallAccessibilityService : AccessibilityService() {
         val instantMode = isInstantStrategy()
         val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             .getBoolean(PREF_WAYPOINT_PRIORITY, true)
-        val hasWaypointCandidate = waypointPriorityEnabled && candidates.any { it.second.hasWaypoint }
+        val hasWaypointCandidate = waypointPriorityEnabled && candidates.any { it.second.hasWaypoint && !it.second.isAffiliate }
         val selected = if (instantMode) {
             if (hasWaypointCandidate) {
-                candidates.first { it.second.hasWaypoint }
+                candidates.first { it.second.hasWaypoint && !it.second.isAffiliate }
             } else {
                 candidates.first()
             }
@@ -1091,7 +1092,7 @@ class CallAccessibilityService : AccessibilityService() {
             // 경유콜 우선 ON이면 경유콜을 먼저 고르고, 같은 유형 안에서는 기존 목적지/금액 우선순위를 유지한다.
             candidates.maxWithOrNull(
                 compareBy<Triple<AccessibilityNodeInfo, CallInfo, Int>> {
-                    if (hasWaypointCandidate && it.second.hasWaypoint) 1 else 0
+                    if (hasWaypointCandidate && it.second.hasWaypoint && !it.second.isAffiliate) 1 else 0
                 }.thenBy {
                     getDestinationPriority(it.second.destination)
                 }.thenBy { it.third }
@@ -1450,7 +1451,8 @@ class CallAccessibilityService : AccessibilityService() {
                     fingerprint = fingerprint,
                     pageIndex = scanPageIndex,
                     fare = fare,
-                    isWaypoint = info.hasWaypoint
+                    isWaypoint = info.hasWaypoint,
+                    isAffiliate = info.isAffiliate
                 )
             } else if (fare > existing.fare) {
                 existing.fare = fare
@@ -1496,11 +1498,11 @@ class CallAccessibilityService : AccessibilityService() {
 
         val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             .getBoolean(PREF_WAYPOINT_PRIORITY, true)
-        val hasWaypointCandidate = waypointPriorityEnabled && scanCandidates.values.any { it.isWaypoint }
+        val hasWaypointCandidate = waypointPriorityEnabled && scanCandidates.values.any { it.isWaypoint && !it.isAffiliate }
         val best = scanCandidates.values
             .maxWithOrNull(
                 if (hasWaypointCandidate) {
-                    compareBy<ScanCandidate> { if (it.isWaypoint) 1 else 0 }
+                    compareBy<ScanCandidate> { if (it.isWaypoint && !it.isAffiliate) 1 else 0 }
                         .thenBy { it.fare }
                 } else {
                     compareBy<ScanCandidate> { it.fare }
