@@ -29,6 +29,7 @@ class CallAccessibilityService : AccessibilityService() {
         private const val TARGET_PACKAGE = "com.kakao.wheel.driver"
         private const val DEBUG_DUMP = false
         private const val PREF_RECOMMENDED_FARE = "recommendedFareEnabled"
+        private const val PREF_WAYPOINT_PRIORITY = "waypointPriorityEnabled"
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
@@ -1077,12 +1078,21 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         val instantMode = isInstantStrategy()
+        val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean(PREF_WAYPOINT_PRIORITY, true)
+        val hasWaypointCandidate = waypointPriorityEnabled && candidates.any { it.second.hasWaypoint }
         val selected = if (instantMode) {
-            candidates.first()
+            if (hasWaypointCandidate) {
+                candidates.first { it.second.hasWaypoint }
+            } else {
+                candidates.first()
+            }
         } else {
-            // 설정 목록의 앞쪽 규칙을 우선 권역으로 간주하고, 같은 권역이면 실제 금액 우선.
+            // 경유콜 우선 ON이면 경유콜을 먼저 고르고, 같은 유형 안에서는 기존 목적지/금액 우선순위를 유지한다.
             candidates.maxWithOrNull(
                 compareBy<Triple<AccessibilityNodeInfo, CallInfo, Int>> {
+                    if (hasWaypointCandidate && it.second.hasWaypoint) 1 else 0
+                }.thenBy {
                     getDestinationPriority(it.second.destination)
                 }.thenBy { it.third }
             ) ?: candidates.first()
@@ -1484,10 +1494,18 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
+        val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean(PREF_WAYPOINT_PRIORITY, true)
+        val hasWaypointCandidate = waypointPriorityEnabled && scanCandidates.values.any { it.isWaypoint }
         val best = scanCandidates.values
             .maxWithOrNull(
-                compareBy<ScanCandidate> { it.fare }
-                    .thenBy { if (it.isWaypoint) 1 else 0 }
+                if (hasWaypointCandidate) {
+                    compareBy<ScanCandidate> { if (it.isWaypoint) 1 else 0 }
+                        .thenBy { it.fare }
+                } else {
+                    compareBy<ScanCandidate> { it.fare }
+                        .thenBy { if (it.isWaypoint) 1 else 0 }
+                }
             )
 
         if (best == null) {
