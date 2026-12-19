@@ -45,10 +45,12 @@ class CallAccessibilityService : AccessibilityService() {
 
     private data class TextItem(val text: String, val bounds: Rect)
 
-    private data class PopupCall(
+    private data class AutomationCandidate(
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
-        val fingerprint: String
+        val fare: Int,
+        val fingerprint: String,
+        val isPopup: Boolean
     )
 
     private data class CallInfo(
@@ -1066,11 +1068,50 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
-        val candidates = cards.mapNotNull { card ->
-            val info = analyzeCall(card) ?: return@mapNotNull null
-            if (!info.decision.startsWith("수락 후보")) return@mapNotNull null
-            val fare = info.fare ?: return@mapNotNull null
-            Triple(card, info, fare)
+        val instantMode = isInstantStrategy()
+        val candidates = mutableListOf<AutomationCandidate>()
+
+        cards.forEach { card ->
+            val info = analyzeCall(card) ?: return@forEach
+            if (!info.decision.startsWith("수락 후보")) return@forEach
+            val fare = info.fare ?: return@forEach
+            val fingerprint = createFingerprint(info)
+            if (candidates.none { it.fingerprint == fingerprint }) {
+                candidates.add(
+                    AutomationCandidate(card, info, fare, fingerprint, isPopup = false)
+                )
+            }
+        }
+
+        // 상세확인 모드에서는 상단 근거리 팝업도 일반 목록과 같은 후보로 비교한다.
+        if (!instantMode) {
+            val popupNode = findTopPopupNode(root)
+            if (popupNode != null) {
+                val popupBounds = Rect()
+                val rootBounds = Rect()
+                popupNode.getBoundsInScreen(popupBounds)
+                root.getBoundsInScreen(rootBounds)
+                val isTopPopup = !popupBounds.isEmpty &&
+                    popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
+
+                if (isTopPopup) {
+                    val popupInfo = analyzeCall(popupNode)
+                    if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
+                        val popupFare = popupInfo.fare
+                        val popupFingerprint = createFingerprint(popupInfo)
+                        if (popupFare != null &&
+                            candidates.none { it.fingerprint == popupFingerprint }
+                        ) {
+                            candidates.add(
+                                AutomationCandidate(
+                                    popupNode, popupInfo, popupFare,
+                                    popupFingerprint, isPopup = true
+                                )
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (candidates.isEmpty()) {
@@ -1078,44 +1119,48 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
-        val instantMode = isInstantStrategy()
         val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             .getBoolean(PREF_WAYPOINT_PRIORITY, true)
-        val hasWaypointCandidate = waypointPriorityEnabled && candidates.any { it.second.hasWaypoint && !it.second.isAffiliate }
+        val hasWaypointCandidate = waypointPriorityEnabled &&
+            candidates.any { it.info.hasWaypoint && !it.info.isAffiliate }
+
         val selected = if (instantMode) {
             if (hasWaypointCandidate) {
-                candidates.first { it.second.hasWaypoint && !it.second.isAffiliate }
+                candidates.first { it.info.hasWaypoint && !it.info.isAffiliate }
             } else {
                 candidates.first()
             }
         } else {
-            // 경유콜 우선 ON이면 경유콜을 먼저 고르고, 같은 유형 안에서는 기존 목적지/금액 우선순위를 유지한다.
+            // 경유콜 우선 → 목적지 설정 순서 → 금액 순으로 팝업과 목록을 함께 비교한다.
             candidates.maxWithOrNull(
-                compareBy<Triple<AccessibilityNodeInfo, CallInfo, Int>> {
-                    if (hasWaypointCandidate && it.second.hasWaypoint && !it.second.isAffiliate) 1 else 0
+                compareBy<AutomationCandidate> {
+                    if (hasWaypointCandidate && it.info.hasWaypoint && !it.info.isAffiliate) 1 else 0
                 }.thenBy {
-                    getDestinationPriority(it.second.destination)
-                }.thenBy { it.third }
+                    getDestinationPriority(it.info.destination)
+                }.thenBy { it.fare }
             ) ?: candidates.first()
         }
 
-        val card = selected.first
-        val info = selected.second
-        val fare = selected.third
+        val card = selected.node
+        val info = selected.info
+        val fare = selected.fare
         val selectedPriority = getDestinationPriority(info.destination)
         appendAutomationReport(
             "CANDIDATE_SELECTED", info.origin, info.destination, fare,
             info.decision,
-            "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 최종 선택. 목적지 우선순위 점수=$selectedPriority, 후보수=${candidates.size}",
-            createFingerprint(info)
+            "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 최종 선택. " +
+                "선택출처=${if (selected.isPopup) "상단 팝업" else "하단 목록"}, " +
+                "목적지 우선순위 점수=$selectedPriority, 후보수=${candidates.size}",
+            selected.fingerprint
         )
-        candidates.filter { it.second !== info }.forEach { candidate ->
+        candidates.filter { it.fingerprint != selected.fingerprint }.forEach { candidate ->
             appendAutomationReport(
-                "CANDIDATE_NOT_SELECTED", candidate.second.origin, candidate.second.destination,
-                candidate.third, candidate.second.decision,
+                "CANDIDATE_NOT_SELECTED", candidate.info.origin, candidate.info.destination,
+                candidate.fare, candidate.info.decision,
                 "다른 후보가 최종 선택됨. 선택된 목적지=${info.destination}, 선택된 금액=${fare}원, " +
-                        "이 후보 우선순위=${getDestinationPriority(candidate.second.destination)}, 선택 후보 우선순위=$selectedPriority",
-                createFingerprint(candidate.second)
+                        "이 후보 우선순위=${getDestinationPriority(candidate.info.destination)}, " +
+                        "선택 후보 우선순위=$selectedPriority, 출처=${if (candidate.isPopup) "상단 팝업" else "하단 목록"}",
+                candidate.fingerprint
             )
         }
 
@@ -1209,23 +1254,40 @@ class CallAccessibilityService : AccessibilityService() {
 
         if (fingerprint != lastPopupFingerprint) {
             lastPopupFingerprint = fingerprint
+            // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
+            popupActionInProgress = false
             Log.d(TAG_ACTION, "상단 팝업 감지: ${info.origin} → ${info.destination}, " +
                     "${info.fare ?: 0}원, 판정=${info.decision}")
         }
 
         if (!allowAction || !automationEnabled) return true
 
-        if (info.decision.contains("블랙리스트")) {
-            if (fingerprint == lastPopupActionFingerprint) return false
+        // 정보 인식 실패/출발지 확인 중처럼 판단이 불확실한 경우는 자동으로 닫지 않는다.
+        val shouldDismiss = info.decision.startsWith("제외:") &&
+            !info.decision.contains("금액 확인 실패") &&
+            !info.decision.contains("콜 거리 확인 실패") &&
+            !info.decision.contains("현재 출발지 확인 중")
+
+        if (shouldDismiss) {
+            if (fingerprint == lastPopupActionFingerprint) return true
+
             val dismissed = clickPopupClose(popupNode, bounds)
-            lastPopupActionFingerprint = fingerprint
             if (dismissed) {
-                Log.w(TAG_ACTION, "상단 팝업 블랙리스트 감지: X 닫기 동작 실행")
+                lastPopupActionFingerprint = fingerprint
+                Log.w(TAG_ACTION, "상단 팝업 제외 판정: ${info.decision} → X 닫기 실행")
+                appendAutomationReport(
+                    "POPUP_DISMISSED", info.origin, info.destination, info.fare,
+                    info.decision, "조건 불일치 팝업 X 닫기 성공", fingerprint
+                )
                 popupActionInProgress = true
                 popupActionSince = System.currentTimeMillis()
                 return true
             }
-            Log.w(TAG_ACTION, "블랙리스트 팝업의 X 접근성 버튼을 찾지 못함. 안전을 위해 임의 좌표 클릭은 하지 않음")
+
+            Log.w(
+                TAG_ACTION,
+                "제외 팝업 X 접근성 버튼을 찾지 못함. 임의 좌표 클릭은 하지 않고 다음 감지에서 재시도"
+            )
             return false
         }
 
@@ -1251,7 +1313,7 @@ class CallAccessibilityService : AccessibilityService() {
                     return true
                 }
             }
-            // 선별 전략에서는 팝업도 기록하되 하단 후보 판정을 계속 진행한다.
+            // 상세확인 전략에서는 팝업을 하단 목록 후보와 함께 비교한다.
             return false
         }
         return false
