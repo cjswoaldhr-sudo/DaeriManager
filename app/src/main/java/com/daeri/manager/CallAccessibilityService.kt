@@ -234,7 +234,6 @@ class CallAccessibilityService : AccessibilityService() {
                 PREF_RECOMMENDED_FARE,
                 "excludeAffiliate",
                 "waypointMinPrice",
-                "globalPriceAdjustment",
                 "intervalSeconds",
                 "automationStrategy"
             )
@@ -2486,10 +2485,6 @@ class CallAccessibilityService : AccessibilityService() {
             ?.toIntOrNull()
             ?.coerceAtLeast(0) ?: 0
 
-        val globalPriceAdjustment = preferences
-            .getString("globalPriceAdjustment", "0")
-            ?.toIntOrNull() ?: 0
-
         val allRules = getLongDistanceRules()
 
         val normalizedOrigin = origin
@@ -2549,14 +2544,8 @@ class CallAccessibilityService : AccessibilityService() {
         val defaultRule = selectRule(defaultRules)
         val matchedRule = specificOriginRule ?: defaultRule
 
-        // 저장된 목적지별 기본 금액은 유지하고, 판정 시에만 전역 조정값을 더한다.
-        // Long으로 계산해 덧셈 오버플로를 방지하고 최종 기준은 0 이상 Int 범위로 제한한다.
-        val adjustedMinPrice = matchedRule?.let { rule ->
-            (rule.minPrice.toLong() + globalPriceAdjustment.toLong())
-                .coerceAtLeast(0L)
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt()
-        }
+        // 목적지 입력란에 저장된 금액을 그대로 실제 최소 수락 금액으로 사용한다.
+        val adjustedMinPrice = matchedRule?.minPrice
 
         val ruleDiagnostic =
             "규칙 진단: 경유=$hasWaypoint, " +
@@ -2566,9 +2555,7 @@ class CallAccessibilityService : AccessibilityService() {
                     "출발지규칙=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}, " +
                     "공통규칙=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}, " +
                     "최종선택=${matchedRule?.origin}/${matchedRule?.destination}, " +
-                    "목적지기본최소금액=${matchedRule?.minPrice ?: "없음"}원, " +
-                    "전역조정=${if (matchedRule != null) globalPriceAdjustment else 0}원, " +
-                    "최종최소금액=${adjustedMinPrice ?: "없음"}원"
+                    "목적지최소금액=${adjustedMinPrice ?: "없음"}원"
 
         val ruleDiagnosticKey = listOf(
             normalizedOrigin,
@@ -2637,12 +2624,10 @@ class CallAccessibilityService : AccessibilityService() {
                 "수락 후보: 추천가 적용 (최소 금액 제한 해제)"
 
             adjustedMinPrice != null && fare >= adjustedMinPrice ->
-                "수락 후보: 출발지/도착지 및 조정된 최소 금액 조건 충족"
+                "수락 후보: 출발지/도착지 및 최소 금액 조건 충족"
 
             else ->
-                "제외: 최소 금액 미달 (기준 ${"%,d원".format(adjustedMinPrice ?: matchedRule.minPrice)}원, " +
-                        "기본 ${"%,d원".format(matchedRule.minPrice)}원, " +
-                        "조정 ${if (globalPriceAdjustment > 0) "+" else ""}${"%,d".format(globalPriceAdjustment)}원)"
+                "제외: 최소 금액 미달 (기준 ${"%,d원".format(adjustedMinPrice ?: matchedRule.minPrice)}원)"
         }
 
         appendAutomationReport(
@@ -2657,7 +2642,7 @@ class CallAccessibilityService : AccessibilityService() {
                 append("출발지일치=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}; ")
                 append("공통일치=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}; ")
                 append("최종규칙=${matchedRule?.origin}/${matchedRule?.destination}; ")
-                append("기본최소=${matchedRule?.minPrice ?: "없음"}; 조정=$globalPriceAdjustment; 최종최소=${adjustedMinPrice ?: "없음"}; ")
+                append("목적지최소=${adjustedMinPrice ?: "없음"}; ")
                 append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
             },
             fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|")
