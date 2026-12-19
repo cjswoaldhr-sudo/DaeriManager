@@ -2343,6 +2343,7 @@ class CallAccessibilityService : AccessibilityService() {
     private val reportCollapseStages = setOf(
         "CALL_DECISION",
         "PARSE_INCOMPLETE",
+        "CANDIDATE_SELECTED",
         "CANDIDATE_NOT_SELECTED"
     )
 
@@ -2420,16 +2421,18 @@ class CallAccessibilityService : AccessibilityService() {
             val collapse = stage in reportCollapseStages
             val repeatWindow =
                 if (collapse) reportRepeatWindowMs else reportActionDedupMs
+            val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            val strategy = prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT"
 
-            // 같은 콜 + 같은 사유가 이미 기록돼 있으면 건너뛴다.
-            val key = "$stage|$fingerprint"
+            // 판정 기록은 화면에 저장되는 핵심 내용이 모두 같을 때만 10분간 합친다.
+            // 금액/출발지/목적지/판정/세부내역/전략 중 하나라도 달라지면 새 기록이다.
+            val key = listOf(
+                stage, fingerprint, origin, destination, fare?.toString() ?: "",
+                decision, detail, strategy
+            ).joinToString("|")
             val memo = reportMemos[key]
 
-            if (
-                memo != null &&
-                memo.decision == decision &&
-                now - memo.time < repeatWindow
-            ) return
+            if (memo != null && now - memo.time < repeatWindow) return
 
             // 기억 목록이 너무 커지지 않게 오래된 것부터 정리
             if (reportMemos.size >= 3000) {
@@ -2441,8 +2444,6 @@ class CallAccessibilityService : AccessibilityService() {
 
             reportMemos[key] = ReportMemo(decision, now)
 
-            val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-
             val item = JSONObject().apply {
                 put("time", now)
                 put("stage", stage)
@@ -2452,7 +2453,7 @@ class CallAccessibilityService : AccessibilityService() {
                 put("decision", decision)
                 put("detail", detail)
                 put("fingerprint", fingerprint)
-                put("strategy", prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT")
+                put("strategy", strategy)
             }
 
             val buffer = loadReportBuffer()
