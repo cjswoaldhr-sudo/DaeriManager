@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
         private const val SETTINGS_FORMAT = "DaeriManagerSettings"
         private const val SETTINGS_VERSION = 1
         private const val PREF_RECOMMENDED_FARE = "recommendedFareEnabled"
+        private const val PREF_WAYPOINT_PRIORITY = "waypointPriorityEnabled"
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
@@ -355,6 +356,10 @@ class MainActivity : AppCompatActivity() {
                 preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
             )
             put(
+                PREF_WAYPOINT_PRIORITY,
+                preferences.getBoolean(PREF_WAYPOINT_PRIORITY, true)
+            )
+            put(
                 PREF_BLACKLIST_ENABLED,
                 preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)
             )
@@ -552,6 +557,8 @@ class MainActivity : AppCompatActivity() {
             val excludeAffiliate = settings.optBoolean("excludeAffiliate", true)
             val recommendedFareEnabled =
                 settings.optBoolean(PREF_RECOMMENDED_FARE, false)
+            val waypointPriorityEnabled =
+                settings.optBoolean(PREF_WAYPOINT_PRIORITY, true)
 
             val blacklistEnabled =
                 settings.optBoolean(PREF_BLACKLIST_ENABLED, true)
@@ -592,6 +599,7 @@ class MainActivity : AppCompatActivity() {
                 .putString("waypointMinPrice", cleanNumber(waypointPrice))
                 .putBoolean("excludeAffiliate", excludeAffiliate)
                 .putBoolean(PREF_RECOMMENDED_FARE, recommendedFareEnabled)
+                .putBoolean(PREF_WAYPOINT_PRIORITY, waypointPriorityEnabled)
                 .putBoolean(PREF_BLACKLIST_ENABLED, blacklistEnabled)
                 .putString(
                     PREF_BLACKLIST,
@@ -762,6 +770,14 @@ class MainActivity : AppCompatActivity() {
         excludeAffiliate.isChecked =
             preferences.getBoolean("excludeAffiliate", true)
 
+        val waypointPriorityCheckBox = CheckBox(this).apply {
+            text = "비제휴 경유콜 우선 수락"
+            contentDescription = "비제휴 경유콜 우선순위 설정"
+            applyCheckboxStyle(this)
+            isChecked = preferences.getBoolean(PREF_WAYPOINT_PRIORITY, true)
+            refreshDrawableState()
+        }
+
         val recommendedFareCheckBox = CheckBox(this).apply {
             text = "추천가 콜"
             contentDescription = "추천가 콜 설정"
@@ -798,10 +814,11 @@ class MainActivity : AppCompatActivity() {
                 )
 
                 parent.addView(recommendedFareCheckBox, index + 1, newParams)
-                parent.addView(blacklistCheckBox, index + 2, newParams)
+                parent.addView(waypointPriorityCheckBox, index + 2, newParams)
+                parent.addView(blacklistCheckBox, index + 3, newParams)
                 parent.addView(
                     blacklistButton,
-                    index + 3,
+                    index + 4,
                     ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(44)
@@ -851,6 +868,18 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(
                 this,
                 if (isChecked) "제휴 콜 제외: ON" else "제휴 콜 제외: OFF",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        waypointPriorityCheckBox.setOnCheckedChangeListener { _, isChecked ->
+            preferences.edit()
+                .putBoolean(PREF_WAYPOINT_PRIORITY, isChecked)
+                .apply()
+
+            Toast.makeText(
+                this,
+                if (isChecked) "비제휴 경유콜 우선 수락: ON" else "경유콜 우선순위: OFF",
                 Toast.LENGTH_SHORT
             ).show()
         }
