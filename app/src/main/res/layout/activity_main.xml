@@ -180,13 +180,28 @@
             android:padding="16dp"
             android:layout_marginBottom="18dp">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="경유 콜 설정"
-                android:textColor="#172B4D"
-                android:textSize="17sp"
-                android:textStyle="bold" />
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="경유콜 설정"
+                    android:textColor="#172B4D"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:text="(경유콜에만 적용되는 별도 최소 금액입니다.)"
+                    android:textColor="#929EAD"
+                    android:textSize="10sp" />
+            </LinearLayout>
 
             <TextView
                 android:layout_width="match_parent"
@@ -208,14 +223,6 @@
                 android:text="0"
                 android:textColor="#172B4D"
                 android:textSize="16sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="경유 콜에만 적용되는 별도 최소 금액입니다."
-                android:textColor="#929EAD"
-                android:textSize="12sp" />
 
         </LinearLayout>
 
