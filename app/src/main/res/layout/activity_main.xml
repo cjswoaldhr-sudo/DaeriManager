@@ -162,7 +162,7 @@
                     android:layout_height="wrap_content"
                     android:button="@null"
                     android:checked="true"
-                    android:text="제휴 콜 제외"
+                    android:text="제휴콜 제외"
                     android:textColor="#26374A"
                     android:textSize="14sp"
                     android:padding="5dp" />
