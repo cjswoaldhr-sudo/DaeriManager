@@ -46,6 +46,9 @@ class CallAccessibilityService : AccessibilityService() {
 
     private data class TextItem(val text: String, val bounds: Rect)
 
+    // 자동수락에서 감지한 상단 팝업도 콜수집기와 같은 DB에 기록한다.
+    private val popupDiagnosticsDatabase by lazy { CollectorDatabase(this) }
+
     private data class AutomationCandidate(
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
@@ -1548,12 +1551,32 @@ class CallAccessibilityService : AccessibilityService() {
         val destination = info?.destination.orEmpty()
         val fare = info?.fare
 
+        val popupDiagnosticMessage =
+            "팝업 후보=감지; parse=" + parseMessage +
+                "; popupBounds=" + popupBounds +
+                "; nodeCount=" + nodeCount +
+                "; 텍스트노드수=" + rawItems.size +
+                "; 출발지=" + origin.ifBlank { "인식 안 됨" } +
+                "; 도착지=" + destination.ifBlank { "인식 안 됨" } +
+                "; 금액=" + (fare?.toString() ?: "인식 안 됨") +
+                "; 원본텍스트=[" + rawText +
+                "]; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]"
+
+        // 콜수집기와 자동수락 화면이 동일한 팝업 로그 목록을 보도록 공용 DB에 저장.
+        try {
+            popupDiagnosticsDatabase.addCollectorLog(
+                if (info == null) "WARN" else "INFO",
+                "팝업진단",
+                popupDiagnosticMessage
+            )
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "공용 팝업 진단 로그 저장 실패: ${e.message}", e)
+        }
+
         appendAutomationReport(
             "POPUP_RAW_CAPTURE", origin, destination, fare,
             info?.decision ?: "팝업 후보 - 판정 불가",
-            "parse=" + parseMessage + "; popupBounds=" + popupBounds +
-                "; nodeCount=" + nodeCount + "; rawText=[" + rawText +
-                "]; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]",
+            popupDiagnosticMessage,
             fingerprint
         )
         appendAutomationReport(
