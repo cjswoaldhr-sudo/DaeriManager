@@ -149,6 +149,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastPopupActionFingerprint = ""
     private var popupActionInProgress = false
     private var popupActionSince = 0L
+    private var lastPopupCloseDiagnosticKey = ""
 
     private fun resetScanState(reason: String) {
         if (scanPhase != null || scanCandidates.isNotEmpty()) {
@@ -1282,7 +1283,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             Log.w(
                 TAG_ACTION,
-                "제외 팝업 X 접근성 버튼을 찾지 못함. 임의 좌표 클릭은 하지 않고 다음 감지에서 재시도"
+                "제외 팝업 X 영역 진단 로그 수집 중. 안전 확인 전까지 클릭 보류"
             )
             // 팝업이 화면을 가린 상태에서 아래 콜을 잘못 누르지 않도록 이번 주기는 보류한다.
             return true
@@ -1351,38 +1352,84 @@ class CallAccessibilityService : AccessibilityService() {
         return best
     }
 
+    /**
+     * X 버튼의 실제 접근성 노드와 상위 노드 영역을 진단한다.
+     *
+     * 진단 단계에서는 ACTION_CLICK이나 부모 클릭, 좌표 터치를 실행하지 않는다.
+     * 로그로 실제 X 후보의 bounds와 부모 bounds를 확인한 뒤 안전한 터치 방식을 결정한다.
+     */
     private fun clickPopupClose(popup: AccessibilityNodeInfo, popupBounds: Rect): Boolean {
-        fun walk(node: AccessibilityNodeInfo): Boolean {
-            val text = node.text?.toString().orEmpty()
-            val desc = node.contentDescription?.toString().orEmpty()
-            if ((text.contains("닫기") || text == "X" || text == "×" ||
-                        desc.contains("닫기") || desc.contains("close", true) || desc.contains("닫기")) &&
-                node.isEnabled
-            ) {
-                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
-                val parent = node.parent
-                if (parent != null && parent.isClickable && parent.isEnabled &&
-                    parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                ) return true
-            }
+        val diagnosticKey = popupBounds.toShortString()
+        if (diagnosticKey == lastPopupCloseDiagnosticKey) return false
+        lastPopupCloseDiagnosticKey = diagnosticKey
+
+        val lines = mutableListOf<String>()
+        var matchedCount = 0
+
+        fun describeNode(node: AccessibilityNodeInfo, label: String): String {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            val isSmallTopRight = bounds.width() in 1..(popupBounds.width() / 3).coerceAtLeast(1) &&
-                    bounds.height() in 1..(popupBounds.height() / 2).coerceAtLeast(1) &&
-                    bounds.centerX() > popupBounds.left + popupBounds.width() * 0.72f &&
-                    bounds.centerY() < popupBounds.top + popupBounds.height() * 0.38f
-            if (isSmallTopRight && node.isClickable && node.isEnabled &&
-                node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }
-            ) {
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+            val text = node.text?.toString().orEmpty().replace("\\n", " ").take(50)
+            val desc = node.contentDescription?.toString().orEmpty().replace("\\n", " ").take(50)
+            val actions = node.actionList.joinToString(",") { it.id.toString() }
+            return "$label class=${node.className}, id=${node.viewIdResourceName}, " +
+                "text=[$text], desc=[$desc], bounds=$bounds, " +
+                "clickable=${node.isClickable}, enabled=${node.isEnabled}, actions=[$actions]"
+        }
+
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            val text = node.text?.toString().orEmpty().trim()
+            val desc = node.contentDescription?.toString().orEmpty().trim()
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+
+            val isCloseLabel =
+                text.equals("X", true) ||
+                text == "×" ||
+                text.contains("닫기") ||
+                desc.equals("X", true) ||
+                desc == "×" ||
+                desc.contains("닫기") ||
+                desc.contains("close", true)
+
+            val isSmallTopRight =
+                !bounds.isEmpty &&
+                bounds.width() in 1..(popupBounds.width() / 3).coerceAtLeast(1) &&
+                bounds.height() in 1..(popupBounds.height() / 2).coerceAtLeast(1) &&
+                bounds.centerX() > popupBounds.left + popupBounds.width() * 0.72f &&
+                bounds.centerY() < popupBounds.top + popupBounds.height() * 0.38f
+
+            if (isCloseLabel || (isSmallTopRight && node.isClickable)) {
+                matchedCount++
+                lines.add(describeNode(node, "후보#$matchedCount"))
+                var ancestor = node.parent
+                var ancestorDepth = 1
+                while (ancestor != null && ancestorDepth <= 3) {
+                    lines.add(describeNode(ancestor, "  상위#$ancestorDepth"))
+                    ancestor = ancestor.parent
+                    ancestorDepth++
+                }
             }
+
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
-                if (walk(child)) return true
+                walk(child, depth + 1)
             }
-            return false
         }
-        return walk(popup)
+
+        lines.add("팝업 bounds=$popupBounds")
+        walk(popup, 0)
+
+        if (matchedCount == 0) {
+            lines.add("X 텍스트/설명 또는 우측 상단 소형 노드 후보를 찾지 못함")
+        }
+
+        Log.w(TAG_ACTION, "========== 팝업 X 영역 진단 시작 ==========\\n" +
+            lines.joinToString("\\n") +
+            "\\n진단 전용: 이번 단계에서는 클릭/좌표 터치를 실행하지 않음" +
+            "\\n========== 팝업 X 영역 진단 종료 ==========")
+
+        return false
     }
 
     // --------------------------------------------------
