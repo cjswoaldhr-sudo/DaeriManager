@@ -1354,8 +1354,6 @@ class CallCollectorService : AccessibilityService() {
                         val scrollNode = findVerticalScrollableNode(root)
 
                         if (scrollNode == null) {
-                            collectorLog("WARN", "스크롤", "아래로 이동할 스크롤 목록을 찾지 못함")
-                            Log.w(TAG, "스크롤 목록을 찾지 못했습니다.")
                             startScrollUp()
                             return
                         }
