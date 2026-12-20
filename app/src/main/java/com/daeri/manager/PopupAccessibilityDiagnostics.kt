@@ -9,8 +9,8 @@ import android.view.accessibility.AccessibilityWindowInfo
 
 internal object PopupAccessibilityDiagnostics {
     private const val TARGET_PACKAGE = "com.kakao.wheel.driver"
-    private const val MAX_NODES = 260
-    private const val MAX_TREE_CHARS = 26000
+    private const val MAX_NODES = 400
+    private const val MAX_TREE_CHARS = 30000
     private val lastSignatures = mutableMapOf<String, String>()
 
     @Synchronized
@@ -21,7 +21,7 @@ internal object PopupAccessibilityDiagnostics {
         val otherValues = mutableListOf<String>()
         var nodeCount = 0
         var truncated = false
-        fun clean(value: CharSequence?): String = value?.toString()?.replace("\\n", " ")?.replace("\\r", " ")?.trim().orEmpty()
+        fun clean(value: CharSequence?): String = value?.toString()?.replace("\n", " ")?.replace("\r", " ")?.trim().orEmpty()
         fun dumpNode(node: AccessibilityNodeInfo, depth: Int, tree: StringBuilder) {
             if (nodeCount >= MAX_NODES || output.length + tree.length >= MAX_TREE_CHARS) { truncated = true; return }
             nodeCount++
@@ -46,7 +46,7 @@ internal object PopupAccessibilityDiagnostics {
             tree.append("NODE#" + nodeCount + " depth=" + depth + " pkg=" + clean(node.packageName) +
                 " class=" + clean(node.className) + " id=" + node.viewIdResourceName.orEmpty() +
                 " text=[" + text + "] desc=[" + desc + "] " + extra.joinToString(" ") +
-                " bounds=" + bounds + " clickable=" + node.isClickable + " enabled=" + node.isEnabled + "\\n")
+                " bounds=" + bounds + " clickable=" + node.isClickable + " enabled=" + node.isEnabled + "\n")
             for (i in 0 until node.childCount) {
                 if (nodeCount >= MAX_NODES || output.length + tree.length >= MAX_TREE_CHARS) { truncated = true; break }
                 val child = node.getChild(i) ?: continue
@@ -59,12 +59,12 @@ internal object PopupAccessibilityDiagnostics {
         output.append("수집경로=" + source + "; 이벤트=" + event.eventType +
             "; eventPackage=" + clean(event.packageName) + "; eventClass=" + clean(event.className) +
             "; contentChangeTypes=" + (if (Build.VERSION.SDK_INT >= 19) event.contentChangeTypes else "N/A") +
-            "; eventText=[" + eventTexts.joinToString(" | ").take(1200) + "]; eventDescription=[" + eventDescription + "]\\n")
+            "; eventText=[" + eventTexts.joinToString(" | ").take(1200) + "]; eventDescription=[" + eventDescription + "]\n")
         if (windows == null) {
-            output.append("접근성창목록=확인실패\\n")
+            output.append("접근성창목록=확인실패\n")
         } else {
-            output.append("접근성창개수=" + windows.size + "\\n")
-            windows.forEachIndexed { index, window ->
+            output.append("접근성창개수=" + windows.size + "\n")
+            windows.sortedByDescending { it.layer }.forEachIndexed { index, window ->
                 val bounds = Rect()
                 try { window.getBoundsInScreen(bounds) } catch (_: Exception) {}
                 val root = try { window.root } catch (_: Exception) { null }
@@ -72,11 +72,11 @@ internal object PopupAccessibilityDiagnostics {
                 val title = if (Build.VERSION.SDK_INT >= 24) clean(window.title) else ""
                 output.append("WINDOW#" + index + " id=" + window.id + " type=" + window.type +
                     " layer=" + window.layer + " pkg=" + pkg + " title=[" + title + "] bounds=" + bounds +
-                    " active=" + window.isActive + " focused=" + window.isFocused + "\\n")
+                    " active=" + window.isActive + " focused=" + window.isFocused + "\n")
                 if (root != null) {
                     val tree = StringBuilder()
                     dumpNode(root, 0, tree)
-                    output.append("WINDOW_TREE#" + index + " {\\n").append(tree).append("}\\n")
+                    output.append("WINDOW_TREE#" + index + " {\n").append(tree).append("}\n")
                 }
             }
         }
@@ -86,29 +86,29 @@ internal object PopupAccessibilityDiagnostics {
             "activeRoot=있음 pkg=" + clean(activeRoot.packageName) + " class=" + clean(activeRoot.className) +
                 " windowId=" + activeRoot.windowId + " bounds=" + bounds
         }
-        output.append(activeSummary).append("\\n")
+        output.append(activeSummary).append("\n")
         if (activeRoot != null && (windows == null || windows.none { it.id == activeRoot.windowId })) {
             val tree = StringBuilder()
             dumpNode(activeRoot, 0, tree)
-            output.append("ACTIVE_ROOT_TREE {\\n").append(tree).append("}\\n")
+            output.append("ACTIVE_ROOT_TREE {\n").append(tree).append("}\n")
         }
         val allText = (eventTexts + textValues).joinToString(" | ")
         val allDescriptions = (listOf(eventDescription) + descriptionValues).filter { it.isNotBlank() }.joinToString(" | ")
         val allOther = otherValues.joinToString(" | ")
-        val cluePattern = Regex("""출발지?|도착지?|\\d{1,3}(?:,\\d{3})+\\s*원?|\\d{4,}\\s*원?|\\d+(?:\\.\\d+)?\\s*km|\\d+\\s*분""", RegexOption.IGNORE_CASE)
+        val cluePattern = Regex("""출발지?|도착지?|\d{1,3}(?:,\d{3})+\s*원?|\d{4,}\s*원?|\d+(?:\.\d+)?\s*km|\d+\s*분""", RegexOption.IGNORE_CASE)
         val clueFound = cluePattern.containsMatchIn(allText) || cluePattern.containsMatchIn(allDescriptions) || cluePattern.containsMatchIn(allOther)
         val separateWindow = windows?.any { window ->
             val root = try { window.root } catch (_: Exception) { null }
-            root?.packageName?.toString() == TARGET_PACKAGE && activeRoot?.windowId != window.id
+            root?.packageName?.toString() == TARGET_PACKAGE && activeRoot != null && activeRoot.windowId != window.id
         } == true
         val report = "판정: 팝업단서트리존재=" + (if (clueFound) "O" else "X") +
             "; text속성=" + (if (allText.isNotBlank()) "O" else "X") +
             "; contentDescription속성=" + (if (allDescriptions.isNotBlank()) "O" else "X") +
             "; 기타속성(hint/pane/tooltip/state)=" + (if (allOther.isNotBlank()) "O" else "X") +
-            "; 별도접근성창=" + (if (separateWindow) "O" else "X") +
+            "; 별도접근성창=" + (if (windows == null || activeRoot == null) "확인실패" else if (separateWindow) "O" else "X") +
             "; activeRoot=" + (if (activeRoot != null) "O" else "X") +
             "; 접근성창목록=" + (if (windows != null) "확인됨" else "확인실패") +
-            "; 노드수=" + nodeCount + "; 잘림=" + (if (truncated) "O" else "X") + "\\n"
+            "; 노드수=" + nodeCount + "; 잘림=" + (if (truncated) "O" else "X") + "\n"
         val message = (report + output.toString()).take(MAX_TREE_CHARS)
         val signature = message.hashCode().toString()
         if (lastSignatures[source] == signature) return null
