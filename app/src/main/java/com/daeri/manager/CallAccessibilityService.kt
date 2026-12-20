@@ -2976,7 +2976,7 @@ class CallAccessibilityService : AccessibilityService() {
             val buffer = loadReportBuffer()
             buffer.add(item)
 
-            // 기기 저장공간이 무한히 커지지 않도록 최근 500건만 유지
+            // 현장 진단에 필요한 기록을 보존하되 저장공간 보호를 위해 최근 3,000건 유지
             while (buffer.size > reportMaxCount) buffer.removeAt(0)
 
             if (collapse) {
