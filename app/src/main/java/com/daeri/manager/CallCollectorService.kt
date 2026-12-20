@@ -75,7 +75,8 @@ class CallCollectorService : AccessibilityService() {
         val destination: String,
         val fare: Int,
         val affiliate: Boolean,
-        val waypoint: Boolean
+        val waypoint: Boolean,
+        val firstDetectedAtElapsedMs: Long
     )
 
     private var currentDetailCandidate: DetailCandidate? = null
@@ -809,6 +810,8 @@ class CallCollectorService : AccessibilityService() {
         for (card in cards) {
             if (!isCollectEnabled || isCyclePaused) return null
 
+            // 접근성 트리에서 이 카드가 처음 확인된 시각(단조 증가 시계).
+            val firstDetectedAtElapsedMs = SystemClock.elapsedRealtime()
             val items = mutableListOf<TextItem>()
             collectTextItems(card, items)
 
@@ -920,7 +923,8 @@ class CallCollectorService : AccessibilityService() {
                             destination = destination,
                             fare = fare,
                             affiliate = false,
-                            waypoint = waypoint
+                            waypoint = waypoint,
+                            firstDetectedAtElapsedMs = firstDetectedAtElapsedMs
                         )
                     )
                 }
@@ -954,14 +958,20 @@ class CallCollectorService : AccessibilityService() {
             0,
             "상세 화면 진입 대기 중"
         )
+        val clicked = candidate.card.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        val clickElapsedMs = SystemClock.elapsedRealtime() - candidate.firstDetectedAtElapsedMs
+        collectorLog(
+            if (clicked) "INFO" else "WARN",
+            "처리시간",
+            "콜카드 최초 감지 → 상세 클릭 시도: ${clickElapsedMs}ms, " +
+                    "${candidate.origin} → ${candidate.destination}"
+        )
         collectorLog(
             "INFO",
             "상세진입",
             "상세 주소 수집 시작: ${candidate.origin} → ${candidate.destination}" +
                     if (candidate.waypoint) " (경유)" else ""
         )
-
-        val clicked = candidate.card.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         if (!clicked) {
             collectorLog("WARN", "상세진입", "콜카드 자체 클릭 실패, 클릭 가능한 상위 항목 탐색")
             var parent = candidate.card.parent
@@ -1169,6 +1179,14 @@ class CallCollectorService : AccessibilityService() {
                             )
                         }
 
+                        val totalCaptureElapsedMs =
+                            SystemClock.elapsedRealtime() - candidate.firstDetectedAtElapsedMs
+                        collectorLog(
+                            if (detailDestination.isNotBlank()) "INFO" else "WARN",
+                            "처리시간",
+                            "콜카드 최초 감지 → 상세정보 수집 완료: ${totalCaptureElapsedMs}ms, " +
+                                    "상세주소 ${if (detailDestination.isNotBlank()) "성공" else "실패"}"
+                        )
                         currentDetailCandidate = null
                         phase = CyclePhase.DETAIL_RETURN
                         detailReturnWaitCount = 0
