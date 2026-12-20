@@ -1177,7 +1177,6 @@ class CallCollectorService : AccessibilityService() {
                             collectorLog("ERROR", "화면복귀", "상세 화면에서 뒤로가기 실행 실패")
                             startRefresh()
                         } else {
-                            collectorLog("INFO", "화면복귀", "상세 화면에서 콜 목록으로 복귀 요청")
                             handler.removeCallbacks(this)
                             handler.postDelayed(this, 900L)
                         }
@@ -1211,7 +1210,6 @@ class CallCollectorService : AccessibilityService() {
                             handler.postDelayed(this, 500L)
                             return
                         }
-                        collectorLog("INFO", "화면복귀", "콜 목록 복귀 확인")
                         startRefresh()
                         return
                     }
