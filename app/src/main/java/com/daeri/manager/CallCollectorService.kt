@@ -1174,7 +1174,12 @@ class CallCollectorService : AccessibilityService() {
                     CyclePhase.DETAIL_RETURN -> {
                         val visibleCards = mutableListOf<AccessibilityNodeInfo>()
                         findCards(root, visibleCards)
-                        if (visibleCards.isEmpty()) {
+                        val screenItems = mutableListOf<TextItem>()
+                        collectTextItems(root, screenItems)
+                        val hasRefreshLabel = screenItems.any {
+                            it.text.contains("새로고침")
+                        }
+                        if (visibleCards.isEmpty() || !hasRefreshLabel) {
                             detailReturnWaitCount++
                             if (detailReturnWaitCount >= 10) {
                                 collectorLog(
