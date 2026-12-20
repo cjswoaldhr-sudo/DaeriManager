@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
@@ -167,6 +168,22 @@ class CallAccessibilityService : AccessibilityService() {
     // 상단 근거리 팝업은 일반 목록과 별도로 감지한다.
     private var lastPopupFingerprint = ""
     private var lastPopupActionFingerprint = ""
+
+    // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
+    private val callFirstDetectedAt = mutableMapOf<String, Long>()
+    private var activeCallDetectedAtElapsedMs = 0L
+
+    private fun rememberCallDetection(fingerprint: String, detectedAtElapsedMs: Long) {
+        if (fingerprint.isBlank()) return
+        if (callFirstDetectedAt.size >= 500) callFirstDetectedAt.clear()
+        callFirstDetectedAt.putIfAbsent(fingerprint, detectedAtElapsedMs)
+    }
+
+    private fun callElapsedSinceDetection(): Long? {
+        val startedAt = activeCallDetectedAtElapsedMs
+        if (startedAt <= 0L) return null
+        return (SystemClock.elapsedRealtime() - startedAt).coerceAtLeast(0L)
+    }
     private var popupActionInProgress = false
     private var popupActionSince = 0L
     private var popupCloseGestureInProgress = false
@@ -1071,7 +1088,15 @@ class CallAccessibilityService : AccessibilityService() {
                 val clickableParent = findClickableAncestor(acceptText, root, 0.90f)
                 val clicked = clickableParent?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
                 if (clicked) {
+                    val elapsed = callElapsedSinceDetection()
                     Log.w(TAG_ACTION, "상세 화면 수락 버튼 클릭 성공")
+                    if (elapsed != null) {
+                        val timingMessage = "콜 최초 감지 → 수락 버튼 클릭: ${elapsed}ms"
+                        Log.i(TAG_ACTION, "[처리시간] $timingMessage")
+                        appendAutomationReport("CALL_TIMING", detail = timingMessage)
+                    } else {
+                        Log.i(TAG_ACTION, "[처리시간] 수락 버튼 클릭 시점의 최초 감지 시각을 찾지 못함")
+                    }
                     appendAutomationReport("ACCEPT_CLICKED", detail = "상세 화면 수락 버튼 ACTION_CLICK 성공")
                     stopAutomationAfterAcceptance()
                     return
@@ -1094,10 +1119,12 @@ class CallAccessibilityService : AccessibilityService() {
         val candidates = mutableListOf<AutomationCandidate>()
 
         cards.forEach { card ->
+            val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeCall(card) ?: return@forEach
             if (!info.decision.startsWith("수락 후보")) return@forEach
             val fare = info.fare ?: return@forEach
             val fingerprint = createFingerprint(info)
+            rememberCallDetection(fingerprint, detectedAtElapsedMs)
             if (candidates.none { it.fingerprint == fingerprint }) {
                 candidates.add(
                     AutomationCandidate(card, info, fare, fingerprint, isPopup = false)
@@ -1193,6 +1220,19 @@ class CallAccessibilityService : AccessibilityService() {
 
         val clicked = clickNodeOrClickableAncestor(card, root)
         if (clicked) {
+            activeCallDetectedAtElapsedMs =
+                callFirstDetectedAt[createFingerprint(info)] ?: SystemClock.elapsedRealtime()
+            val detectionToDetailClickMs =
+                (SystemClock.elapsedRealtime() - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+            Log.i(
+                TAG_ACTION,
+                "[처리시간] 콜 최초 감지 → 상세 진입 클릭: ${detectionToDetailClickMs}ms"
+            )
+            appendAutomationReport(
+                "CALL_TIMING", info.origin, info.destination, fare, info.decision,
+                "콜 최초 감지 → 상세 진입 클릭: ${detectionToDetailClickMs}ms",
+                createFingerprint(info)
+            )
             Log.w(
                 TAG_ACTION,
                 "${if (instantMode) "즉시 전략" else "선별 전략"} 후보 진입: " +
@@ -1276,6 +1316,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         if (fingerprint != lastPopupFingerprint) {
             lastPopupFingerprint = fingerprint
+            rememberCallDetection(fingerprint, SystemClock.elapsedRealtime())
             // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
             popupActionInProgress = false
             Log.d(TAG_ACTION, "상단 팝업 감지: ${info.origin} → ${info.destination}, " +
@@ -1318,6 +1359,16 @@ class CallAccessibilityService : AccessibilityService() {
                 }
                 if (clicked) {
                     lastPopupActionFingerprint = fingerprint
+                    activeCallDetectedAtElapsedMs =
+                        callFirstDetectedAt[fingerprint] ?: SystemClock.elapsedRealtime()
+                    val detectionToPopupClickMs =
+                        (SystemClock.elapsedRealtime() - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+                    Log.i(TAG_ACTION, "[처리시간] 팝업 콜 최초 감지 → 선택 클릭: ${detectionToPopupClickMs}ms")
+                    appendAutomationReport(
+                        "CALL_TIMING", info.origin, info.destination, info.fare, info.decision,
+                        "팝업 콜 최초 감지 → 선택 클릭: ${detectionToPopupClickMs}ms",
+                        fingerprint
+                    )
                     Log.w(TAG_ACTION, "상단 팝업 즉시 전략 콜 선택: ${info.destination}, ${info.fare}원")
                     appendAutomationReport("POPUP_ACCEPT_CLICKED", info.origin, info.destination, info.fare,
                         info.decision, "상단 팝업에서 수락/콜 선택 클릭 성공", fingerprint)
@@ -1479,6 +1530,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingAutoAccept = false
         pendingSince = 0L
         refreshGestureInProgress = false
+        activeCallDetectedAtElapsedMs = 0L
 
         resetScanState("콜 수락 완료 - 자동화 종료")
 
