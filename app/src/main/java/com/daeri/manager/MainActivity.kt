@@ -71,6 +71,12 @@ class MainActivity : AppCompatActivity() {
     private var todayDiagnosticsList: LinearLayout? = null
     private var todayDiagnosticsExpanded = false
 
+    // 상단 팝업 전용 진단 로그 영역
+    private var popupDiagnosticsSummary: TextView? = null
+    private var popupDiagnosticsList: LinearLayout? = null
+    private var popupDiagnosticsExpanded = true
+    private val collectorDatabase by lazy { CollectorDatabase(this) }
+
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportTodayDiagnosticsCsvLauncher: ActivityResultLauncher<String>
@@ -1101,9 +1107,180 @@ class MainActivity : AppCompatActivity() {
         }
         // 진단로그는 출발지 추가 버튼 바로 아래, 화면의 가장 마지막에 배치한다.
         (addGroupButton.parent as? ViewGroup)?.let { parent ->
-            addTodayAutomationDiagnosticsSection(parent, parent.indexOfChild(addGroupButton) + 1)
+            val insertIndex = parent.indexOfChild(addGroupButton) + 1
+            addTodayAutomationDiagnosticsSection(parent, insertIndex)
+            addPopupDiagnosticsSection(parent, insertIndex + 1)
         }
 
+    }
+
+    // --------------------------------------------------
+    // 상단 팝업 전용 진단 로그
+    // --------------------------------------------------
+
+    private fun addPopupDiagnosticsSection(parent: ViewGroup, insertIndex: Int) {
+        popupDiagnosticsExpanded = true
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFF7F9FC.toInt())
+                setStroke(dp(1), 0xFFB8C9E0.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "상단 팝업 진단"
+            textSize = 14f
+            setTextColor(0xFF26374A.toInt())
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val refreshButton = Button(this).apply {
+            text = "새로고침"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener { refreshPopupDiagnostics() }
+        }
+        header.addView(refreshButton)
+
+        val clearButton = Button(this).apply {
+            text = "로그 비우기"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("팝업 진단 로그 비우기")
+                    .setMessage("팝업 전용 로그만 삭제할까요? 콜 수집 기록과 자동수락 로그는 삭제되지 않습니다.")
+                    .setPositiveButton("삭제") { _, _ ->
+                        collectorDatabase.clearPopupLogs()
+                        refreshPopupDiagnostics()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
+        header.addView(clearButton)
+        card.addView(header)
+
+        val summary = TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFF68778C.toInt())
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        popupDiagnosticsSummary = summary
+        card.addView(summary)
+
+        val logList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        popupDiagnosticsList = logList
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(logList)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(280)
+            )
+            visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        card.addView(scroll)
+
+        val toggle = TextView(this).apply {
+            text = "팝업 로그 접기 ▴"
+            textSize = 11f
+            setTextColor(0xFF246BCE.toInt())
+            setPadding(0, dp(5), 0, 0)
+            setOnClickListener {
+                popupDiagnosticsExpanded = !popupDiagnosticsExpanded
+                scroll.visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+                text = if (popupDiagnosticsExpanded) "팝업 로그 접기 ▴" else "팝업 로그 펼치기 ▾"
+            }
+        }
+        card.addView(toggle)
+
+        parent.addView(
+            card,
+            insertIndex.coerceIn(0, parent.childCount),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+        refreshPopupDiagnostics()
+    }
+
+    private fun refreshPopupDiagnostics() {
+        val summary = popupDiagnosticsSummary ?: return
+        val list = popupDiagnosticsList ?: return
+        val logs = try {
+            collectorDatabase.getRecentPopupLogs(100)
+        } catch (e: Exception) {
+            summary.text = "팝업 로그를 불러오지 못했습니다: ${e.message ?: "오류"}"
+            return
+        }
+
+        summary.text = "팝업 기록 ${logs.size}건 · 최신 기록이 위에 표시됩니다."
+        list.removeAllViews()
+        if (logs.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "아직 팝업 진단 기록이 없습니다. 콜 수집기를 실행한 상태에서 상단 팝업을 기다려주세요."
+                textSize = 12f
+                setTextColor(0xFF8491A3.toInt())
+                setPadding(0, dp(12), 0, dp(12))
+            })
+            return
+        }
+
+        val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
+        logs.forEachIndexed { index, log ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), dp(7), dp(8), dp(7))
+                if (index > 0) {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        setStroke(dp(1), 0xFFE8EDF3.toInt())
+                        cornerRadius = dp(6).toFloat()
+                    }
+            }
+            }
+            item.addView(TextView(this).apply {
+                text = timeFormat.format(java.util.Date(log.logTime)) +
+                    if (log.level == "ERROR") " · 오류" else " · 팝업 진단"
+                textSize = 11f
+                setTextColor(0xFF246BCE.toInt())
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            })
+            item.addView(TextView(this).apply {
+                text = log.message
+                textSize = 12f
+                setTextColor(0xFF26374A.toInt())
+                setPadding(0, dp(4), 0, 0)
+                setTextIsSelectable(true)
+            })
+            list.addView(item, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            })
+        }
     }
 
     // --------------------------------------------------
@@ -3316,6 +3493,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         }
 
         refreshTodayAutomationDiagnostics()
+        refreshPopupDiagnostics()
 
         if (!isAccessibilityEnabled() && !accessibilityDialogShowing) {
             showAccessibilityDialog()
