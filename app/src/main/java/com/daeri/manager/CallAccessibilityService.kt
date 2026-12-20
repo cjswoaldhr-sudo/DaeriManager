@@ -1369,7 +1369,11 @@ class CallAccessibilityService : AccessibilityService() {
             // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
             popupActionInProgress = false
             Log.d(TAG_ACTION, "상단 팝업 감지: ${info.origin} → ${info.destination}, " +
-                    "${info.fare ?: 0}원, 판정=${info.decision}")
+                    "${info.fare ?: 0}원, 판정=${info.decision}, bounds=$bounds")
+            appendAutomationReport(
+                "POPUP_DETECTED", info.origin, info.destination, info.fare,
+                info.decision, "상단 근거리 팝업 최초 감지, bounds=$bounds", fingerprint
+            )
         }
 
         if (!allowAction || !automationEnabled) return true
@@ -1401,6 +1405,12 @@ class CallAccessibilityService : AccessibilityService() {
             val instantMode = isInstantStrategy()
             if (instantMode) {
                 val accept = findTextNode(popupNode, "수락")
+                val clickTarget = if (accept != null) "접근성 수락 노드" else "수락 노드 미발견 - 팝업 본체 대체 클릭"
+                Log.w(TAG_ACTION, "상단 팝업 선택 클릭 시도: 대상=$clickTarget, bounds=$bounds")
+                appendAutomationReport(
+                    "POPUP_SELECT_CLICK_ATTEMPT", info.origin, info.destination, info.fare,
+                    info.decision, "상단 팝업 선택 클릭 시도, 대상=$clickTarget, bounds=$bounds", fingerprint
+                )
                 val clicked = if (accept != null) {
                     clickNodeOrClickableAncestor(accept, popupNode)
                 } else {
@@ -1430,12 +1440,17 @@ class CallAccessibilityService : AccessibilityService() {
                     )
                     Log.w(TAG_ACTION, "상단 팝업 즉시 전략 콜 선택: ${info.destination}, ${info.fare}원")
                     appendAutomationReport("POPUP_ACCEPT_CLICKED", info.origin, info.destination, info.fare,
-                        info.decision, "상단 팝업에서 수락/콜 선택 클릭 성공", fingerprint)
+                        info.decision, "상단 팝업 선택 클릭 성공, 대상=$clickTarget", fingerprint)
                     pendingAutoAccept = true
                     pendingSince = System.currentTimeMillis()
                     popupActionInProgress = true
                     popupActionSince = pendingSince
                     return true
+                } else {
+                    appendAutomationReport(
+                        "POPUP_SELECT_CLICK_FAILED", info.origin, info.destination, info.fare,
+                        info.decision, "상단 팝업 선택 클릭 시도가 실패함, 대상=$clickTarget", fingerprint
+                    )
                 }
             }
             // 상세확인 전략에서는 팝업을 하단 목록 후보와 함께 비교한다.
@@ -1518,6 +1533,12 @@ class CallAccessibilityService : AccessibilityService() {
 
         popupCloseGestureInProgress = true
         Log.w(TAG_ACTION, "제외 팝업 X 좌표 터치 전송: x=$x, y=$y, 기준화면=$screenBounds")
+        appendAutomationReport(
+            "POPUP_CLOSE_COORDINATE_SENT", info.origin, info.destination, info.fare,
+            info.decision,
+            "X 고정좌표 터치 전송 x=$x, y=$y, 화면영역=$screenBounds (접근성 X 노드 직접탐색 아님)",
+            fingerprint
+        )
 
         val dispatched = dispatchGesture(
             gesture,
@@ -1530,6 +1551,10 @@ class CallAccessibilityService : AccessibilityService() {
                             currentRoot.packageName?.toString() != TARGET_PACKAGE
                         ) {
                             Log.w(TAG_ACTION, "팝업 X 터치 후 확인 보류: 콜 화면을 확인할 수 없음")
+                            appendAutomationReport(
+                                "POPUP_CLOSE_VERIFY_UNAVAILABLE", info.origin, info.destination, info.fare,
+                                info.decision, "X 터치 후 콜 화면을 확인할 수 없어 닫힘 여부 판정 불가", fingerprint
+                            )
                             popupActionInProgress = false
                             return@postDelayed
                         }
@@ -1547,6 +1572,11 @@ class CallAccessibilityService : AccessibilityService() {
                             )
                         } else {
                             Log.w(TAG_ACTION, "팝업 X 터치 후에도 동일 팝업이 남아 있음. 성공 보고 생략")
+                            appendAutomationReport(
+                                "POPUP_CLOSE_STILL_VISIBLE", info.origin, info.destination, info.fare,
+                                info.decision, "X 좌표 터치 후에도 동일 팝업이 남아 있음. 좌표 오차 또는 닫기 실패 확인 필요",
+                                fingerprint
+                            )
                         }
                         popupActionInProgress = false
                     }, 350L)
@@ -1556,6 +1586,10 @@ class CallAccessibilityService : AccessibilityService() {
                     popupCloseGestureInProgress = false
                     popupActionInProgress = false
                     Log.w(TAG_ACTION, "팝업 X 좌표 터치 취소: 성공 보고 생략")
+                    appendAutomationReport(
+                        "POPUP_CLOSE_CANCELLED", info.origin, info.destination, info.fare,
+                        info.decision, "X 좌표 터치 제스처가 시스템에서 취소됨", fingerprint
+                    )
                 }
             },
             handler
@@ -1565,6 +1599,10 @@ class CallAccessibilityService : AccessibilityService() {
             popupCloseGestureInProgress = false
             popupActionInProgress = false
             Log.e(TAG_ACTION, "팝업 X 좌표 터치 전달 실패")
+            appendAutomationReport(
+                "POPUP_CLOSE_DISPATCH_FAILED", info.origin, info.destination, info.fare,
+                info.decision, "dispatchGesture가 X 좌표 터치 전달에 실패함", fingerprint
+            )
             return false
         }
         return true
