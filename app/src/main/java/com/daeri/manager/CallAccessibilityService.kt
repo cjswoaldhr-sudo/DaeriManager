@@ -171,6 +171,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
+    private val callDecisionCompletedAt = mutableMapOf<String, Long>()
     private var activeCallDetectedAtElapsedMs = 0L
 
     private fun rememberCallDetection(fingerprint: String, detectedAtElapsedMs: Long) {
@@ -183,6 +184,12 @@ class CallAccessibilityService : AccessibilityService() {
         if (previous == null || detectedAtElapsedMs - previous > trackingDuration) {
             callFirstDetectedAt[fingerprint] = detectedAtElapsedMs
         }
+    }
+
+    private fun rememberCallDecisionCompleted(fingerprint: String) {
+        if (fingerprint.isBlank()) return
+        callDecisionCompletedAt[fingerprint] = SystemClock.elapsedRealtime()
+        if (callDecisionCompletedAt.size > 500) callDecisionCompletedAt.clear()
     }
 
     private fun callElapsedSinceDetection(): Long? {
@@ -1131,6 +1138,7 @@ class CallAccessibilityService : AccessibilityService() {
             val fare = info.fare ?: return@forEach
             val fingerprint = createFingerprint(info)
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
+            rememberCallDecisionCompleted(fingerprint)
             if (candidates.none { it.fingerprint == fingerprint }) {
                 candidates.add(
                     AutomationCandidate(card, info, fare, fingerprint, isPopup = false)
@@ -1228,16 +1236,23 @@ class CallAccessibilityService : AccessibilityService() {
         if (clicked) {
             activeCallDetectedAtElapsedMs =
                 callFirstDetectedAt[createFingerprint(info)] ?: SystemClock.elapsedRealtime()
+            val clickAtElapsedMs = SystemClock.elapsedRealtime()
+            val decisionAtElapsedMs =
+                callDecisionCompletedAt[createFingerprint(info)] ?: activeCallDetectedAtElapsedMs
+            val detectionToDecisionMs =
+                (decisionAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+            val decisionToClickMs =
+                (clickAtElapsedMs - decisionAtElapsedMs).coerceAtLeast(0L)
             val detectionToDetailClickMs =
-                (SystemClock.elapsedRealtime() - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
-            Log.i(
-                TAG_ACTION,
-                "[처리시간] 콜 최초 감지 → 상세 진입 클릭: ${detectionToDetailClickMs}ms"
-            )
+                (clickAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+            val timingMessage =
+                "최초 감지→판정 완료 ${detectionToDecisionMs}ms, " +
+                "판정 완료→상세 클릭 ${decisionToClickMs}ms, " +
+                "감지→상세 클릭 합계 ${detectionToDetailClickMs}ms"
+            Log.i(TAG_ACTION, "[처리시간] $timingMessage")
             appendAutomationReport(
                 "CALL_TIMING", info.origin, info.destination, fare, info.decision,
-                "콜 최초 감지 → 상세 진입 클릭: ${detectionToDetailClickMs}ms",
-                createFingerprint(info)
+                timingMessage, createFingerprint(info)
             )
             Log.w(
                 TAG_ACTION,
@@ -1310,8 +1325,11 @@ class CallAccessibilityService : AccessibilityService() {
             popupActionInProgress = false
             return false
         }
+        val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
         val info = analyzeCall(popupNode) ?: return false
         val fingerprint = createFingerprint(info)
+        rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
+        rememberCallDecisionCompleted(fingerprint)
         val bounds = Rect()
         popupNode.getBoundsInScreen(bounds)
         val rootBounds = Rect()
@@ -1322,7 +1340,6 @@ class CallAccessibilityService : AccessibilityService() {
 
         if (fingerprint != lastPopupFingerprint) {
             lastPopupFingerprint = fingerprint
-            rememberCallDetection(fingerprint, SystemClock.elapsedRealtime())
             // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
             popupActionInProgress = false
             Log.d(TAG_ACTION, "상단 팝업 감지: ${info.origin} → ${info.destination}, " +
@@ -1367,13 +1384,23 @@ class CallAccessibilityService : AccessibilityService() {
                     lastPopupActionFingerprint = fingerprint
                     activeCallDetectedAtElapsedMs =
                         callFirstDetectedAt[fingerprint] ?: SystemClock.elapsedRealtime()
+                    val clickAtElapsedMs = SystemClock.elapsedRealtime()
+                    val decisionAtElapsedMs =
+                        callDecisionCompletedAt[fingerprint] ?: activeCallDetectedAtElapsedMs
+                    val detectionToDecisionMs =
+                        (decisionAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+                    val decisionToClickMs =
+                        (clickAtElapsedMs - decisionAtElapsedMs).coerceAtLeast(0L)
                     val detectionToPopupClickMs =
-                        (SystemClock.elapsedRealtime() - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
-                    Log.i(TAG_ACTION, "[처리시간] 팝업 콜 최초 감지 → 선택 클릭: ${detectionToPopupClickMs}ms")
+                        (clickAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
+                    val timingMessage =
+                        "팝업 최초 감지→판정 완료 ${detectionToDecisionMs}ms, " +
+                        "판정 완료→선택 클릭 ${decisionToClickMs}ms, " +
+                        "감지→선택 클릭 합계 ${detectionToPopupClickMs}ms"
+                    Log.i(TAG_ACTION, "[처리시간] $timingMessage")
                     appendAutomationReport(
                         "CALL_TIMING", info.origin, info.destination, info.fare, info.decision,
-                        "팝업 콜 최초 감지 → 선택 클릭: ${detectionToPopupClickMs}ms",
-                        fingerprint
+                        timingMessage, fingerprint
                     )
                     Log.w(TAG_ACTION, "상단 팝업 즉시 전략 콜 선택: ${info.destination}, ${info.fare}원")
                     appendAutomationReport("POPUP_ACCEPT_CLICKED", info.origin, info.destination, info.fare,
