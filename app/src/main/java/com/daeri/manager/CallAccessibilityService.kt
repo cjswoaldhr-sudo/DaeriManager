@@ -72,7 +72,15 @@ class CallAccessibilityService : AccessibilityService() {
     private data class LongDistanceRule(
         val origin: String,
         val destination: String,
-        val minPrice: Int
+        val minPrice: Int,
+        val priority: Int
+    )
+
+    private data class RuleSelection(
+        val rule: LongDistanceRule? = null,
+        val priority: Int = 0,
+        val conflict: String? = null,
+        val isFallback: Boolean = false
     )
 
     private data class OriginDistanceRule(
@@ -2357,9 +2365,12 @@ class CallAccessibilityService : AccessibilityService() {
 
                 val price = item.optString("price").toIntOrNull()
                 val enabled = item.optBoolean("enabled", true)
+                val priority = item.optInt("priority", 2).let {
+                    if (it == 1 || it == 2) it else 2
+                }
 
                 if (enabled && price != null && price >= 0) {
-                    rules.add(LongDistanceRule(origin, destination, price))
+                    rules.add(LongDistanceRule(origin, destination, price, priority))
                 }
             }
         } catch (e: Exception) {
@@ -2651,29 +2662,95 @@ class CallAccessibilityService : AccessibilityService() {
                 .filter { it.isNotBlank() }
         }
 
-        fun selectRule(rules: List<LongDistanceRule>): LongDistanceRule? {
-            val specificDestinationRules = rules.filter { rule ->
-                destinationKeywords(rule.destination).any { keyword ->
-                    normalizedDestination.contains(keyword)
+        fun selectRule(rules: List<LongDistanceRule>): RuleSelection {
+            val specificMatches = rules.mapNotNull { rule ->
+                if (rule.destination.isBlank()) return@mapNotNull null
+
+                val matchedKeywordLength = destinationKeywords(rule.destination)
+                    .filter { keyword -> normalizedDestination.contains(keyword) }
+                    .maxOfOrNull { it.length }
+                    ?: return@mapNotNull null
+
+                rule to matchedKeywordLength
+            }
+
+            // 2번 개별 규칙이 여러 줄 동시에 맞으면 임의로 금액을 고르지 않는다.
+            val individualMatches = specificMatches.filter { it.first.priority == 2 }
+            if (individualMatches.size > 1) {
+                val names = individualMatches.joinToString(", ") { it.first.destination }
+                return RuleSelection(
+                    priority = 2,
+                    conflict = "개별 규칙 중복: $names"
+                )
+            }
+            if (individualMatches.size == 1) {
+                return RuleSelection(
+                    rule = individualMatches.first().first,
+                    priority = 2
+                )
+            }
+
+            // 1번 기본 규칙끼리 겹치면 주소에서 더 구체적인 키워드를 적용한다.
+            val basicMatches = specificMatches.filter { it.first.priority == 1 }
+            if (basicMatches.isNotEmpty()) {
+                val longestLength = basicMatches.maxOf { it.second }
+                val mostSpecific = basicMatches.filter { it.second == longestLength }
+
+                if (mostSpecific.size > 1) {
+                    val names = mostSpecific.joinToString(", ") { it.first.destination }
+                    return RuleSelection(
+                        priority = 1,
+                        conflict = "기본 규칙 중복: $names"
+                    )
                 }
+
+                return RuleSelection(
+                    rule = mostSpecific.first().first,
+                    priority = 1
+                )
             }
 
-            val matchedSpecific = specificDestinationRules.maxByOrNull { rule ->
-                destinationKeywords(rule.destination)
-                    .filter { keyword ->
-                        normalizedDestination.contains(keyword)
-                    }
-                    .maxOfOrNull { it.length } ?: 0
-            }
-
-            if (matchedSpecific != null) return matchedSpecific
-
-            return rules.firstOrNull { it.destination.isBlank() }
+            // 목적지 공란 규칙은 구체적인 목적지 규칙이 없을 때만 안전망으로 사용한다.
+            val fallback = rules.firstOrNull { it.destination.isBlank() }
+            return RuleSelection(
+                rule = fallback,
+                priority = 0,
+                isFallback = fallback != null
+            )
         }
 
-        val specificOriginRule = selectRule(originSpecificRules)
-        val defaultRule = selectRule(defaultRules)
-        val matchedRule = specificOriginRule ?: defaultRule
+        val specificOriginSelection = selectRule(originSpecificRules)
+        val defaultSelection = selectRule(defaultRules)
+
+        // 분류 2는 출발지 공통/전용 여부와 관계없이 분류 1보다 먼저 적용한다.
+        // 같은 분류라면 기존처럼 현재 출발지 전용 규칙을 우선한다.
+        val selectedRule = when {
+            specificOriginSelection.priority == 2 &&
+                    (specificOriginSelection.rule != null || specificOriginSelection.conflict != null) ->
+                specificOriginSelection
+
+            defaultSelection.priority == 2 &&
+                    (defaultSelection.rule != null || defaultSelection.conflict != null) ->
+                defaultSelection
+
+            specificOriginSelection.priority == 1 &&
+                    (specificOriginSelection.rule != null || specificOriginSelection.conflict != null) ->
+                specificOriginSelection
+
+            defaultSelection.priority == 1 &&
+                    (defaultSelection.rule != null || defaultSelection.conflict != null) ->
+                defaultSelection
+
+            specificOriginSelection.rule != null ->
+                specificOriginSelection
+
+            else -> defaultSelection
+        }
+
+        val specificOriginRule = specificOriginSelection.rule
+        val defaultRule = defaultSelection.rule
+        val matchedRule = selectedRule.rule
+        val ruleConflict = selectedRule.conflict
 
         // 목적지 입력란에 저장된 금액을 그대로 실제 최소 수락 금액으로 사용한다.
         val adjustedMinPrice = matchedRule?.minPrice
@@ -2686,6 +2763,8 @@ class CallAccessibilityService : AccessibilityService() {
                     "출발지규칙=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}, " +
                     "공통규칙=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}, " +
                     "최종선택=${matchedRule?.origin}/${matchedRule?.destination}, " +
+                    "분류=${matchedRule?.priority ?: "없음"}, " +
+                    "충돌=${ruleConflict ?: "없음"}, " +
                     "목적지최소금액=${adjustedMinPrice ?: "없음"}원"
 
         val ruleDiagnosticKey = listOf(
@@ -2737,6 +2816,9 @@ class CallAccessibilityService : AccessibilityService() {
             hasWaypoint ->
                 "제외: 경유 콜 최소 금액 미달 (기준 ${"%,d".format(waypointMinPrice)}원)"
 
+            ruleConflict != null ->
+                "제외: 목적지 규칙 충돌 ($ruleConflict)"
+
             matchedRule == null && !hasAnyDestinationMatch ->
                 "제외: 목적지 조건 불일치"
 
@@ -2773,6 +2855,8 @@ class CallAccessibilityService : AccessibilityService() {
                 append("출발지일치=${specificOriginRule?.origin}/${specificOriginRule?.destination}/${specificOriginRule?.minPrice}; ")
                 append("공통일치=${defaultRule?.origin}/${defaultRule?.destination}/${defaultRule?.minPrice}; ")
                 append("최종규칙=${matchedRule?.origin}/${matchedRule?.destination}; ")
+                append("최종분류=${matchedRule?.priority ?: "없음"}; ")
+                append("규칙충돌=${ruleConflict ?: "없음"}; ")
                 append("목적지최소=${adjustedMinPrice ?: "없음"}; ")
                 append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
             },
