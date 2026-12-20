@@ -28,6 +28,7 @@ class CollectorActivity : Activity() {
     private lateinit var toggleButton: Button
     private lateinit var dateListContainer: LinearLayout
     private lateinit var logListContainer: LinearLayout
+    private var logsExpanded = false
 
     private val expandedDates = mutableSetOf<String>()
     private var pendingExportDate: String? = null
@@ -379,69 +380,6 @@ class CollectorActivity : Activity() {
             }
         )
 
-        // 수집 진단 로그
-        val logCard = createCard()
-        val logHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val logTitle = createText("수집 진단 로그", 18f, colorText, true)
-        logHeader.addView(
-            logTitle,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        val refreshLogsButton = createButton(
-            "새로고침",
-            Color.rgb(232, 241, 255),
-            colorPrimary
-        ).apply {
-            textSize = 11f
-            minHeight = dp(38)
-        }
-        logHeader.addView(refreshLogsButton)
-        refreshLogsButton.setOnClickListener { refreshLogs() }
-
-        val clearLogsButton = createButton(
-            "로그 비우기",
-            Color.rgb(240, 242, 245),
-            colorSubText
-        ).apply {
-            textSize = 11f
-            minHeight = dp(38)
-        }
-        logHeader.addView(clearLogsButton)
-        logCard.addView(logHeader)
-        val logDescription = createText(
-            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 60건까지 표시됩니다.",
-            11f,
-            colorSubText
-        )
-        logDescription.setPadding(0, dp(5), 0, dp(10))
-        logCard.addView(logDescription)
-        logListContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        logCard.addView(logListContainer)
-        clearLogsButton.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("진단 로그 비우기")
-                .setMessage("저장된 수집 진단 로그만 삭제할까요? 콜 데이터는 삭제되지 않습니다.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("비우기") { _, _ ->
-                    database.clearCollectorLogs()
-                    refreshLogs()
-                }
-                .show()
-        }
-        content.addView(
-            logCard,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = dp(18)
-            }
-        )
 
         // 날짜별 수집 목록
         val listTitle = createText(
@@ -508,6 +446,87 @@ class CollectorActivity : Activity() {
                 }
                 .show()
         }
+
+        // 수집 진단 로그: 화면 맨 아래, 기본 접힘
+        val logCard = createCard()
+        val logHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logTitle = createText("수집 진단 로그  ▾", 18f, colorText, true).apply {
+            setPadding(0, dp(8), 0, dp(8))
+            isClickable = true
+            setOnClickListener {
+                logsExpanded = !logsExpanded
+                logContent.visibility = if (logsExpanded) View.VISIBLE else View.GONE
+                text = if (logsExpanded) "수집 진단 로그  ▴" else "수집 진단 로그  ▾"
+            }
+        }
+        logHeader.addView(
+            logTitle,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val refreshLogsButton = createButton(
+            "새로고침",
+            Color.rgb(232, 241, 255),
+            colorPrimary
+        ).apply {
+            textSize = 11f
+            minHeight = dp(38)
+        }
+        logHeader.addView(refreshLogsButton)
+        refreshLogsButton.setOnClickListener { refreshLogs() }
+
+        val clearLogsButton = createButton(
+            "로그 비우기",
+            Color.rgb(240, 242, 245),
+            colorSubText
+        ).apply {
+            textSize = 11f
+            minHeight = dp(38)
+        }
+        logHeader.addView(clearLogsButton)
+        logCard.addView(logHeader)
+
+        val logContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val logDescription = createText(
+            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 60건까지 표시됩니다.",
+            11f,
+            colorSubText
+        )
+        logDescription.setPadding(0, dp(5), 0, dp(10))
+        logContent.addView(logDescription)
+
+        logListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        logContent.addView(logListContainer)
+        logCard.addView(logContent)
+
+        clearLogsButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("진단 로그 비우기")
+                .setMessage("저장된 수집 진단 로그만 삭제할까요? 콜 데이터는 삭제되지 않습니다.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("비우기") { _, _ ->
+                    database.clearCollectorLogs()
+                    refreshLogs()
+                }
+                .show()
+        }
+        content.addView(
+            logCard,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(18)
+            }
+        )
 
         scrollView.addView(content)
 
