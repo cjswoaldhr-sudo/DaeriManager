@@ -80,7 +80,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportTodayDiagnosticsCsvLauncher: ActivityResultLauncher<String>
-    private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
+    private lateinit var exportPopupDiagnosticsCsvLauncher: ActivityResultLauncher<String>
+    private lateinit var importSettingsLauncher
 
     private data class DestinationViews(
         val row: LinearLayout,
@@ -349,6 +350,12 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.CreateDocument("text/csv")
         ) { uri ->
             if (uri != null) exportTodayAutomationDiagnosticsToCsv(uri)
+        }
+
+        exportPopupDiagnosticsCsvLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("text/csv")
+        ) { uri ->
+            if (uri != null) exportPopupDiagnosticsToCsv(uri)
         }
 
         importSettingsLauncher = registerForActivityResult(
@@ -1152,6 +1159,18 @@ class MainActivity : AppCompatActivity() {
         }
         header.addView(refreshButton)
 
+        val exportButton = Button(this).apply {
+            text = "CSV 내보내기"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener {
+                exportPopupDiagnosticsCsvLauncher.launch("상단_팝업_진단로그.csv")
+            }
+        }
+        header.addView(exportButton)
+
         val clearButton = Button(this).apply {
             text = "로그 비우기"
             textSize = 10f
@@ -1223,6 +1242,51 @@ class MainActivity : AppCompatActivity() {
             }
         )
         refreshPopupDiagnostics()
+    }
+
+    private fun exportPopupDiagnosticsToCsv(uri: Uri) {
+        try {
+            val logs = collectorDatabase.getRecentPopupLogs(500)
+            fun csv(value: String): String =
+                "\"" + value.replace("\"", "\"\"") + "\""
+
+            val lines = mutableListOf(
+                listOf("날짜", "시간", "수준", "단계", "원본 진단 내용")
+                    .joinToString(",") { csv(it) }
+            )
+            val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+            val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
+
+            logs.asReversed().forEach { log ->
+                val date = java.util.Date(log.logTime)
+                lines.add(
+                    listOf(
+                        dateFormat.format(date),
+                        timeFormat.format(date),
+                        log.level,
+                        log.stage,
+                        log.message
+                    ).joinToString(",") { csv(it) }
+                )
+            }
+
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\uFEFF")
+                writer.write(lines.joinToString("\r\n"))
+            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
+
+            Toast.makeText(
+                this,
+                "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "팝업 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun refreshPopupDiagnostics() {
@@ -1328,6 +1392,25 @@ class MainActivity : AppCompatActivity() {
         }
         header.addView(refreshButton)
 
+        val clearButton = Button(this).apply {
+            text = "로그 비우기"
+            textSize = 10f
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("오늘 자동수락 진단 로그 비우기")
+                    .setMessage("오늘 기록만 삭제할까요? 이전 날짜의 기록은 유지됩니다.")
+                    .setPositiveButton("삭제") { _, _ ->
+                        clearTodayAutomationDiagnostics()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
+        header.addView(clearButton)
+
         val exportButton = Button(this).apply {
             text = "CSV 내보내기"
             textSize = 10f
@@ -1413,6 +1496,38 @@ class MainActivity : AppCompatActivity() {
         )
 
         refreshTodayAutomationDiagnostics()
+    }
+
+    private fun clearTodayAutomationDiagnostics() {
+        try {
+            val raw = preferences.getString("automationReports", "[]") ?: "[]"
+            val reports = JSONArray(raw)
+            val calendar = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val startOfToday = calendar.timeInMillis
+            val endOfToday = startOfToday + 24L * 60L * 60L * 1000L
+            val kept = JSONArray()
+
+            for (i in 0 until reports.length()) {
+                val item = reports.optJSONObject(i) ?: continue
+                val time = item.optLong("time", 0L)
+                if (time < startOfToday || time >= endOfToday) kept.put(item)
+            }
+
+            preferences.edit().putString("automationReports", kept.toString()).apply()
+            refreshTodayAutomationDiagnostics()
+            Toast.makeText(this, "오늘 자동수락 진단 로그를 비웠습니다.", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "자동수락 진단 로그 삭제 실패: ${e.message ?: "오류"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun exportTodayAutomationDiagnosticsToCsv(uri: Uri) {
