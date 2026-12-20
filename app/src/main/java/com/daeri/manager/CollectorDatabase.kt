@@ -466,7 +466,8 @@ class CollectorDatabase(context: Context) :
             put("log_time", System.currentTimeMillis())
             put("level", level)
             put("stage", stage)
-            put("message", message.take(1000))
+            // 팝업 접근성 트리 원문을 보존하기 위해 긴 진단 메시지도 저장한다.
+            put("message", message.take(50000))
         }
         writableDatabase.insert("collector_logs", null, values)
         writableDatabase.execSQL(
