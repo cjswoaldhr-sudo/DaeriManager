@@ -1650,7 +1650,8 @@ class CallCollectorService : AccessibilityService() {
             val description =
                 node.contentDescription?.toString()?.trim().orEmpty()
 
-            if (text == "새로고침" || description == "새로고침") {
+            // 자동화와 동일하게 텍스트 또는 설명에 '새로고침'이 포함되면 찾는다.
+            if (text.contains("새로고침") || description.contains("새로고침")) {
                 // 자동수락기와 동일하게 '새로고침' 글자 자체의 화면 좌표를 터치한다.
                 // 클릭 가능한 상위 영역의 중앙을 누르던 기존 방식은 사용하지 않는다.
                 val bounds = Rect()
@@ -1704,6 +1705,11 @@ class CallCollectorService : AccessibilityService() {
                         }
 
                     val dispatched = dispatchGesture(gesture, wrappedCallback, handler)
+                    Log.d(
+                        TAG,
+                        "새로고침 dispatchGesture 결과=$dispatched, " +
+                                "찾은텍스트=[$text], 설명=[$description], bounds=$bounds"
+                    )
                     if (!dispatched && isCollectEnabled && !isCyclePaused) {
                         showTouchBlockerOverlay()
                     }
