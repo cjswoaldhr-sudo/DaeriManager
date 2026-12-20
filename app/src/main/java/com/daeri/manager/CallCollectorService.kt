@@ -707,6 +707,47 @@ class CallCollectorService : AccessibilityService() {
         root.getBoundsInScreen(rootBounds)
         if (rootBounds.isEmpty) return
 
+        // 자동수락 쪽과 같은 방식으로 접근성 화면 트리를 원본에 가깝게 기록한다.
+        // 팝업 후보를 찾지 못하더라도 화면 전체 트리를 남겨 원인을 확인할 수 있게 한다.
+        val tree = StringBuilder()
+        var nodeCount = 0
+
+        fun dumpTree(node: AccessibilityNodeInfo, depth: Int) {
+            if (nodeCount >= 100 || tree.length >= 9000) return
+
+            nodeCount++
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val text = node.text?.toString().orEmpty()
+                .replace('\n', ' ')
+                .take(180)
+            val description = node.contentDescription?.toString().orEmpty()
+                .replace('\n', ' ')
+                .take(180)
+
+            tree.append(
+                "NODE#" + nodeCount +
+                    " depth=" + depth +
+                    " class=" + node.className +
+                    " id=" + node.viewIdResourceName.orEmpty() +
+                    " text=[" + text + "]" +
+                    " desc=[" + description + "]" +
+                    " bounds=" + bounds +
+                    " clickable=" + node.isClickable +
+                    " enabled=" + node.isEnabled +
+                    " actions=" + node.actionList +
+                    "\n"
+            )
+
+            for (i in 0 until node.childCount) {
+                if (nodeCount >= 100 || tree.length >= 9000) break
+                val child = node.getChild(i) ?: continue
+                dumpTree(child, depth + 1)
+            }
+        }
+
+        dumpTree(root, 0)
+
         var bestNode: AccessibilityNodeInfo? = null
         var bestArea = Long.MAX_VALUE
 
@@ -722,12 +763,12 @@ class CallCollectorService : AccessibilityService() {
                 it == "도착지" || it == "도착" || it.contains("도착지")
             }
             val hasCallValue = hasFare(items) || hasDistance(items) ||
-                    Regex("""\d+\s*분""").containsMatchIn(joined)
+                Regex("""\d+\s*분""").containsMatchIn(joined)
 
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             val area = bounds.width().coerceAtLeast(0).toLong() *
-                    bounds.height().coerceAtLeast(0).toLong()
+                bounds.height().coerceAtLeast(0).toLong()
 
             if (hasStart && hasDestination && hasCallValue &&
                 !bounds.isEmpty &&
@@ -747,75 +788,32 @@ class CallCollectorService : AccessibilityService() {
         findCandidate(root)
 
         val popup = bestNode
-        if (popup == null) {
-            val noPopupSignature = "NO_ACCESSIBILITY_POPUP"
-            if (lastPopupRawSignature != noPopupSignature) {
-                lastPopupRawSignature = noPopupSignature
-                collectorLog(
-                    "INFO",
-                    "팝업진단",
-                    "팝업 후보=미감지; 내용=접근성 화면에서 팝업 후보 문구를 찾지 못함; " +
-                            "팝업 크기=확인불가; 화면 구분=팝업 영역 미확인"
-                )
-            }
-            return
-        }
-
         val popupBounds = Rect()
-        popup.getBoundsInScreen(popupBounds)
+        if (popup != null) popup.getBoundsInScreen(popupBounds)
+
+        // 후보가 잡히면 해당 영역의 텍스트를, 못 잡히면 전체 화면 텍스트를 남긴다.
         val rawItems = mutableListOf<TextItem>()
-        collectTextItems(popup, rawItems)
+        collectTextItems(popup ?: root, rawItems)
+        val rawText = rawItems.joinToString(" | ") { it.text }.take(2500)
 
-        val rawText = rawItems.map { it.text.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString(" | ")
-            .take(900)
-
-        val fares = rawItems.map { it.text.trim() }
-            .filter { isFare(it) }.distinct()
-        val distances = rawItems.map { it.text.trim() }
-            .filter { isDistance(it) }.distinct()
-
-        val fillsMostScreen =
-            popupBounds.width() >= rootBounds.width() * 0.80f ||
-                    popupBounds.height() >= rootBounds.height() * 0.80f
-        val popupSize = if (fillsMostScreen) {
-            "확인불가(화면전체영역으로 잡힘)"
-        } else {
-            "위치=(${popupBounds.left},${popupBounds.top}), 가로=${popupBounds.width()}px, 세로=${popupBounds.height()}px"
-        }
-        val areaDescription = if (fillsMostScreen) {
-            "팝업과 하단목록 분리 실패"
-        } else {
-            if (fares.size > 1 || distances.size > 1) {
-                "팝업 후보영역(하단목록 혼합 가능)"
-            } else {
-                "팝업 후보영역"
-            }
-        }
-        val hasStartLabel = rawItems.any {
-            it.text.contains("출발지") || it.text.trim() == "출발"
-        }
-        val hasDestinationLabel = rawItems.any {
-            it.text.contains("도착지") || it.text.trim() == "도착"
-        }
-        val contentStatus = if (
-            hasStartLabel && hasDestinationLabel &&
-            fares.isNotEmpty() && distances.isNotEmpty()
-        ) "기본항목문구 확인" else "내용 일부/전체 인식 실패"
-
-        val message =
-            "팝업 후보=감지; 팝업 크기=$popupSize; 화면 구분=$areaDescription; " +
-                    "내용인식=$contentStatus; 출발표시=${if (hasStartLabel) "있음" else "없음"}; " +
-                    "도착표시=${if (hasDestinationLabel) "있음" else "없음"}; " +
-                    "금액=${fares.ifEmpty { listOf("인식실패") }}; " +
-                    "거리=${distances.ifEmpty { listOf("인식실패") }}; " +
-                    "원본텍스트=[$rawText]"
-
-        val signature = message.hashCode().toString()
+        val signature = (
+            tree.toString() + "|root=" + rootBounds + "|popup=" + popupBounds
+        ).hashCode().toString()
         if (signature == lastPopupRawSignature) return
         lastPopupRawSignature = signature
+
+        val popupStatus = if (popup != null) {
+            "팝업 후보=감지; 팝업Bounds=" + popupBounds
+        } else {
+            "팝업 후보=미감지; 후보 조건에 맞지 않아 화면 전체 트리 기록"
+        }
+
+        val message =
+            popupStatus + "; 화면Bounds=" + rootBounds +
+                "; 기록노드수=" + nodeCount +
+                "; 텍스트항목수=" + rawItems.size +
+                "; 원본텍스트=[" + rawText + "]" +
+                "; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]"
 
         collectorLog("INFO", "팝업진단", message)
     }
