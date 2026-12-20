@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
 
     private data class DestinationViews(
         val row: LinearLayout,
-        val enabled: CheckBox,
+        val enabled: androidx.appcompat.widget.SwitchCompat,
         val priority: Button,
         val destination: EditText,
         val price: EditText
@@ -2168,14 +2168,20 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         savedEnabled: Boolean = true,
         savedPriority: Int = 2
     ) {
-        // 목적지 하나를 두 줄로 구성해 입력칸 너비를 확보한다.
+        // 목적지 한 건을 컴팩트한 카드로 구성한다.
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(9))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#F7F8FA"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), Color.parseColor("#E3E7ED"))
+            }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(8)
+                topMargin = dp(7)
             }
         }
 
@@ -2183,8 +2189,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)
             )
         }
 
@@ -2192,56 +2197,99 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
             ).apply {
-                topMargin = dp(3)
+                topMargin = dp(7)
             }
         }
 
-        val enabledCheckBox = CheckBox(this).apply {
+        val enabledSwitch = androidx.appcompat.widget.SwitchCompat(this).apply {
             isChecked = savedEnabled
-            buttonTintList = ColorStateList.valueOf(
-                android.graphics.Color.rgb(45, 110, 190)
-            )
+            textOn = "ON"
+            textOff = "OFF"
+            showText = true
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            switchMinWidth = dp(58)
             setPadding(0, 0, dp(4), 0)
-            contentDescription = "목적지 활성화"
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            trackTintList = ColorStateList(
+                arrayOf(
+                    intArrayOf(android.R.attr.state_checked),
+                    intArrayOf()
+                ),
+                intArrayOf(
+                    Color.parseColor("#20A36B"),
+                    Color.parseColor("#A6ADB7")
+                )
+            )
+            contentDescription = "목적지 활성화 ON/OFF"
         }
 
         val priorityButton = Button(this).apply {
-            text = if (savedPriority == 1) "기본" else "개별"
-            textSize = 13f
-            minWidth = dp(76)
-            minHeight = dp(40)
+            textSize = 12f
+            minWidth = dp(104)
+            minHeight = dp(34)
             setPadding(dp(8), 0, dp(8), 0)
-            contentDescription = "규칙 그룹 전환: 기본 또는 개별"
+            isAllCaps = false
+            contentDescription = "규칙 그룹 전환: 기본 그룹 또는 개별 그룹"
         }
 
-        val destinationInput = createInput("도착지 (비우면 전체)", savedDestination)
+        fun updatePriorityStyle() {
+            val isDefault = priorityButton.text.toString() == "기본 그룹"
+            priorityButton.text = if (isDefault) "기본 그룹" else "개별 그룹"
+            priorityButton.setTextColor(
+                if (isDefault) Color.parseColor("#245EA8")
+                else Color.parseColor("#6941A5")
+            )
+            priorityButton.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(
+                    if (isDefault) Color.parseColor("#E8F1FC")
+                    else Color.parseColor("#F0EAFE")
+                )
+                cornerRadius = dp(9).toFloat()
+                setStroke(
+                    dp(1),
+                    if (isDefault) Color.parseColor("#C9DCF5")
+                    else Color.parseColor("#DDD0F7")
+                )
+            }
+            priorityButton.contentDescription =
+                if (isDefault) "기본 그룹 규칙" else "개별 그룹 규칙"
+        }
+        priorityButton.text = if (savedPriority == 1) "기본 그룹" else "개별 그룹"
+        updatePriorityStyle()
+
+        val destinationInput = createInput("도착지", savedDestination).apply {
+            textSize = 14f
+            minHeight = dp(44)
+            setPadding(dp(9), dp(4), dp(7), dp(4))
+        }
 
         val priceInput = createInput("금액", formatNumber(savedPrice)).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            textSize = 14f
+            minHeight = dp(44)
+            gravity = Gravity.CENTER
+            setPadding(dp(5), dp(4), dp(5), dp(4))
         }
-
         addCommaFormatter(priceInput)
 
-        val priceMinusButton = Button(this).apply {
-            text = "−"
-            textSize = 18f
-            minWidth = dp(38)
-            minHeight = dp(42)
-            setPadding(0, 0, 0, 0)
-            contentDescription = "최소 금액 1,000원 낮추기"
-        }
+        fun smallControlButton(label: String, description: String): Button =
+            Button(this).apply {
+                text = label
+                textSize = 18f
+                minWidth = dp(34)
+                minHeight = dp(40)
+                setPadding(0, 0, 0, 0)
+                isAllCaps = false
+                contentDescription = description
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E9EDF2"))
+                setTextColor(Color.parseColor("#344054"))
+            }
 
-        val pricePlusButton = Button(this).apply {
-            text = "+"
-            textSize = 18f
-            minWidth = dp(38)
-            minHeight = dp(42)
-            setPadding(0, 0, 0, 0)
-            contentDescription = "최소 금액 1,000원 높이기"
-        }
+        val priceMinusButton = smallControlButton("−", "최소 금액 1,000원 낮추기")
+        val pricePlusButton = smallControlButton("+", "최소 금액 1,000원 높이기")
 
         fun adjustDestinationPrice(amount: Long) {
             val current = cleanNumber(priceInput.text.toString())
@@ -2251,56 +2299,57 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             priceInput.setSelection(priceInput.text.length)
         }
 
-        priceMinusButton.setOnClickListener {
-            adjustDestinationPrice(-1_000L)
-        }
-        pricePlusButton.setOnClickListener {
-            adjustDestinationPrice(1_000L)
-        }
+        priceMinusButton.setOnClickListener { adjustDestinationPrice(-1_000L) }
+        pricePlusButton.setOnClickListener { adjustDestinationPrice(1_000L) }
 
         val removeButton = Button(this).apply {
             text = "삭제"
             textSize = 12f
-            minHeight = dp(40)
-            minWidth = dp(56)
+            minWidth = dp(54)
+            minHeight = dp(34)
+            setPadding(dp(5), 0, dp(5), 0)
+            isAllCaps = false
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FDECEC"))
+            setTextColor(Color.parseColor("#C62828"))
+            contentDescription = "이 목적지 규칙 삭제"
         }
 
         controlRow.addView(
-            enabledCheckBox,
-            LinearLayout.LayoutParams(0, dp(44), 1f)
+            enabledSwitch,
+            LinearLayout.LayoutParams(0, dp(36), 1f)
         )
         controlRow.addView(
             priorityButton,
-            LinearLayout.LayoutParams(dp(84), dp(42)).apply {
+            LinearLayout.LayoutParams(dp(104), dp(34)).apply {
                 marginEnd = dp(6)
             }
         )
         controlRow.addView(
             removeButton,
-            LinearLayout.LayoutParams(dp(60), dp(42))
+            LinearLayout.LayoutParams(dp(54), dp(34))
         )
 
         inputRow.addView(
             destinationInput,
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            LinearLayout.LayoutParams(0, dp(44), 1.12f).apply {
                 marginEnd = dp(6)
             }
         )
         inputRow.addView(
             priceInput,
-            LinearLayout.LayoutParams(0, dp(48), 0.62f).apply {
-                marginEnd = dp(4)
+            LinearLayout.LayoutParams(0, dp(44), 0.72f).apply {
+                marginEnd = dp(5)
             }
         )
         inputRow.addView(
             priceMinusButton,
-            LinearLayout.LayoutParams(dp(38), dp(42)).apply {
+            LinearLayout.LayoutParams(dp(34), dp(40)).apply {
                 marginEnd = dp(3)
             }
         )
         inputRow.addView(
             pricePlusButton,
-            LinearLayout.LayoutParams(dp(38), dp(42))
+            LinearLayout.LayoutParams(dp(34), dp(40))
         )
 
         row.addView(controlRow)
@@ -2308,27 +2357,21 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         group.destinationsContainer.addView(row)
 
         val destinationViews = DestinationViews(
-            row, enabledCheckBox, priorityButton, destinationInput, priceInput
+            row, enabledSwitch, priorityButton, destinationInput, priceInput
         )
-
         group.destinations.add(destinationViews)
 
         destinationInput.addTextChangedListener(createWatcher())
         priceInput.addTextChangedListener(createWatcher())
 
-        enabledCheckBox.setOnCheckedChangeListener { _, _ ->
+        enabledSwitch.setOnCheckedChangeListener { _, _ ->
             saveTextSettings()
         }
 
         priorityButton.setOnClickListener {
             priorityButton.text =
-                if (priorityButton.text.toString() == "기본") "개별" else "기본"
-            priorityButton.contentDescription =
-                if (priorityButton.text.toString() == "기본") {
-                    "기본 규칙 그룹"
-                } else {
-                    "개별 규칙 그룹"
-                }
+                if (priorityButton.text.toString() == "기본 그룹") "개별 그룹" else "기본 그룹"
+            updatePriorityStyle()
             saveTextSettings()
         }
 
@@ -2340,7 +2383,6 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                 group.destinationsToggle.text =
                     "목적지 펼치기 (${group.destinations.size}개)"
             }
-
             saveTextSettings()
         }
     }
