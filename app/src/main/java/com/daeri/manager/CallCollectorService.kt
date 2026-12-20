@@ -174,6 +174,19 @@ class CallCollectorService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
         ) return
 
+        // 자동수집 순환 중 화면 변경 이벤트마다 팝업 원본을 추가 확인한다.
+        // 동일 화면은 아래 signature 중복 방지로 한 번만 저장한다.
+        if (
+            phase == CyclePhase.REFRESH ||
+            phase == CyclePhase.SCROLL_DOWN ||
+            phase == CyclePhase.SCROLL_UP
+        ) {
+            val eventRoot = rootInActiveWindow
+            if (eventRoot != null && eventRoot.packageName?.toString() == TARGET_PACKAGE) {
+                captureTopPopupDiagnostics(eventRoot)
+            }
+        }
+
         // 접근성 이벤트에서는 수집을 직접 실행하지 않는다.
         // 수집과 화면 이동은 cycleRunnable에서만 실행한다.
         if (phase == CyclePhase.IDLE) {
@@ -713,34 +726,39 @@ class CallCollectorService : AccessibilityService() {
         var nodeCount = 0
 
         fun dumpTree(node: AccessibilityNodeInfo, depth: Int) {
-            if (nodeCount >= 100 || tree.length >= 9000) return
+            if (nodeCount >= 400 || tree.length >= 40000) return
 
             nodeCount++
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            val text = node.text?.toString().orEmpty()
-                .replace('\n', ' ')
-                .take(180)
-            val description = node.contentDescription?.toString().orEmpty()
-                .replace('\n', ' ')
-                .take(180)
+            val text = node.text?.toString().orEmpty().replace('\n', ' ')
+            val description = node.contentDescription?.toString().orEmpty().replace('\n', ' ')
 
             tree.append(
                 "NODE#" + nodeCount +
                     " depth=" + depth +
-                    " class=" + node.className +
+                    " package=" + node.packageName.orEmpty() +
+                    " class=" + node.className.orEmpty() +
                     " id=" + node.viewIdResourceName.orEmpty() +
                     " text=[" + text + "]" +
                     " desc=[" + description + "]" +
                     " bounds=" + bounds +
                     " clickable=" + node.isClickable +
+                    " longClickable=" + node.isLongClickable +
+                    " focusable=" + node.isFocusable +
+                    " focused=" + node.isFocused +
+                    " selected=" + node.isSelected +
                     " enabled=" + node.isEnabled +
+                    " visible=" + node.isVisibleToUser +
+                    " scrollable=" + node.isScrollable +
+                    " checkable=" + node.isCheckable +
+                    " checked=" + node.isChecked +
                     " actions=" + node.actionList +
                     "\n"
             )
 
             for (i in 0 until node.childCount) {
-                if (nodeCount >= 100 || tree.length >= 9000) break
+                if (nodeCount >= 400 || tree.length >= 40000) break
                 val child = node.getChild(i) ?: continue
                 dumpTree(child, depth + 1)
             }
@@ -794,7 +812,7 @@ class CallCollectorService : AccessibilityService() {
         // 후보가 잡히면 해당 영역의 텍스트를, 못 잡히면 전체 화면 텍스트를 남긴다.
         val rawItems = mutableListOf<TextItem>()
         collectTextItems(popup ?: root, rawItems)
-        val rawText = rawItems.joinToString(" | ") { it.text }.take(2500)
+        val rawText = rawItems.joinToString(" | ") { it.text }
 
         val signature = (
             tree.toString() + "|root=" + rootBounds + "|popup=" + popupBounds
@@ -813,7 +831,7 @@ class CallCollectorService : AccessibilityService() {
                 "; 기록노드수=" + nodeCount +
                 "; 텍스트항목수=" + rawItems.size +
                 "; 원본텍스트=[" + rawText + "]" +
-                "; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]"
+                "; ACCESSIBILITY_TREE=[" + tree.toString() + "]"
 
         collectorLog("INFO", "팝업진단", message)
     }
