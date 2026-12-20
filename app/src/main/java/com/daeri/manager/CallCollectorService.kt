@@ -64,7 +64,40 @@ class CallCollectorService : AccessibilityService() {
         IDLE,
         REFRESH,
         SCROLL_DOWN,
-        SCROLL_UP
+        SCROLL_UP,
+        DETAIL_READ,
+        DETAIL_RETURN
+    }
+
+    private data class DetailCandidate(
+        val card: AccessibilityNodeInfo,
+        val origin: String,
+        val destination: String,
+        val fare: Int,
+        val affiliate: Boolean,
+        val waypoint: Boolean
+    )
+
+    private var currentDetailCandidate: DetailCandidate? = null
+    private val attemptedDetailKeys = mutableSetOf<String>()
+
+    private fun collectorLog(level: String, stage: String, message: String) {
+        Log.println(
+            when (level) {
+                "ERROR" -> Log.ERROR
+                "WARN" -> Log.WARN
+                else -> Log.INFO
+            },
+            TAG,
+            "[$stage] $message"
+        )
+        if (::database.isInitialized) {
+            try {
+                database.addCollectorLog(level, stage, message)
+            } catch (e: Exception) {
+                Log.e(TAG, "진단 로그 DB 저장 실패", e)
+            }
+        }
     }
 
     private var phase = CyclePhase.IDLE
@@ -764,11 +797,12 @@ class CallCollectorService : AccessibilityService() {
     // 콜 정보 저장
     // ---------------------------------
 
-    private fun collectCards(root: AccessibilityNodeInfo) {
+    private fun collectCards(root: AccessibilityNodeInfo): DetailCandidate? {
         val cards = mutableListOf<AccessibilityNodeInfo>()
         findCards(root, cards)
 
         Log.d(TAG, "현재 화면에서 발견한 콜카드 수: ${cards.size}개")
+        val detailCandidates = mutableListOf<DetailCandidate>()
 
         for (card in cards) {
             if (!isCollectEnabled || isCyclePaused) return
@@ -782,7 +816,7 @@ class CallCollectorService : AccessibilityService() {
             val origin = extractOrigin(items, cardBounds)
 
             if (origin.isBlank()) {
-                Log.w(TAG, "카드 출발지 확인 실패: 저장 건너뜀")
+                collectorLog("WARN", "일반정보", "카드 출발지 텍스트를 찾지 못해 저장 건너뜀")
                 continue
             }
 
@@ -849,7 +883,7 @@ class CallCollectorService : AccessibilityService() {
                 .orEmpty()
 
             if (destination.isBlank()) {
-                Log.w(TAG, "목적지 확인 실패: $origin / ${fare}원")
+                collectorLog("WARN", "일반정보", "목록 목적지 추출 실패: $origin / ${fare}원")
                 continue
             }
 
@@ -869,7 +903,158 @@ class CallCollectorService : AccessibilityService() {
                             "$origin → $destination / ${fare}원 / $distance"
                 )
             }
+
+            if (!affiliate) {
+                val status = database.getDetailStatus(
+                    origin, destination, affiliate, waypoint
+                )
+                val key = listOf(origin, destination, fare.toString(), waypoint.toString())
+                    .joinToString("|")
+                if (status != 1 && !attemptedDetailKeys.contains(key)) {
+                    detailCandidates.add(
+                        DetailCandidate(
+                            card = card,
+                            origin = origin,
+                            destination = destination,
+                            fare = fare,
+                            affiliate = false,
+                            waypoint = waypoint
+                        )
+                    )
+                }
+            } else {
+                collectorLog("INFO", "우선순위", "제휴콜 상세 진입 생략: $origin → $destination")
+            }
         }
+
+        return detailCandidates
+            .sortedBy { if (it.waypoint) 1 else 0 }
+            .firstOrNull()
+    }
+
+    private fun detailAttemptKey(candidate: DetailCandidate): String {
+        return listOf(
+            candidate.origin,
+            candidate.destination,
+            candidate.fare.toString(),
+            candidate.waypoint.toString()
+        ).joinToString("|")
+    }
+
+    private fun beginDetailCapture(candidate: DetailCandidate) {
+        currentDetailCandidate = candidate
+        attemptedDetailKeys.add(detailAttemptKey(candidate))
+        database.updateDetailResult(
+            candidate.origin,
+            candidate.destination,
+            false,
+            candidate.waypoint,
+            "",
+            2,
+            "상세 화면 진입 대기 중"
+        )
+        collectorLog(
+            "INFO",
+            "상세진입",
+            "상세 주소 수집 시작: ${candidate.origin} → ${candidate.destination}" +
+                    if (candidate.waypoint) " (경유)" else ""
+        )
+
+        val clicked = candidate.card.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!clicked) {
+            collectorLog("WARN", "상세진입", "콜카드 자체 클릭 실패, 클릭 가능한 상위 항목 탐색")
+            var parent = candidate.card.parent
+            var parentClicked = false
+            var depth = 0
+            while (parent != null && depth < 5) {
+                if (parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    parentClicked = true
+                    break
+                }
+                val next = parent.parent
+                parent.recycle()
+                parent = next
+                depth++
+            }
+            if (!parentClicked) {
+                database.updateDetailResult(
+                    candidate.origin, candidate.destination, false,
+                    candidate.waypoint, "", 2, "콜카드와 상위 항목 클릭 실패"
+                )
+                collectorLog("ERROR", "상세진입", "콜카드와 상위 항목 모두 클릭할 수 없음")
+                currentDetailCandidate = null
+                startRefresh()
+                return
+            }
+        }
+
+        phase = CyclePhase.DETAIL_READ
+        handler.removeCallbacks(cycleRunnable)
+        handler.postDelayed(cycleRunnable, 1000L)
+    }
+
+    private fun readDetailDestination(root: AccessibilityNodeInfo): String {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(root, items)
+        if (items.isEmpty()) {
+            collectorLog("ERROR", "상세주소", "상세 화면의 접근성 텍스트가 비어 있음")
+            return ""
+        }
+
+        val arrivalLabel = items
+            .filter { it.text.trim() == "도착" || it.text.trim().startsWith("도착 ") }
+            .minByOrNull { it.bounds.centerY() }
+
+        if (arrivalLabel == null) {
+            collectorLog(
+                "ERROR",
+                "상세주소",
+                "상세 화면에서 '도착' 항목을 찾지 못함. 화면 텍스트: " +
+                        items.take(35).joinToString(" | ") { it.text }.take(500)
+            )
+            return ""
+        }
+
+        val candidates = items.filter { item ->
+            val value = item.text.trim()
+            val verticalDistance = item.bounds.centerY() - arrivalLabel.bounds.centerY()
+            value.isNotBlank() &&
+                    value != "도착" &&
+                    verticalDistance in -25..180 &&
+                    item.bounds.centerX() >= arrivalLabel.bounds.left &&
+                    !value.contains("운행") &&
+                    !value.contains("실제") &&
+                    !value.contains("수익") &&
+                    !value.contains("출발") &&
+                    !value.contains("카드") &&
+                    !value.contains("확정") &&
+                    !value.matches(Regex(".*\\d+분.*"))
+        }.sortedWith(
+            compareBy<TextItem> {
+                kotlin.math.abs(it.bounds.centerY() - arrivalLabel.bounds.centerY())
+            }.thenByDescending { it.text.length }
+        )
+
+        val result = candidates.firstOrNull()?.text
+            ?.replace(Regex("^[♥♡❤\\s]+"), "")
+            ?.replace("\n", " ")
+            ?.trim()
+            .orEmpty()
+
+        if (result.isBlank()) {
+            collectorLog(
+                "ERROR",
+                "상세주소",
+                "'도착' 항목은 찾았지만 주소 텍스트를 찾지 못함. 주변 텍스트: " +
+                        items.filter {
+                            kotlin.math.abs(it.bounds.centerY() - arrivalLabel.bounds.centerY()) < 220
+                        }.joinToString(" | ") { it.text }.take(500)
+            )
+        } else {
+            collectorLog("INFO", "상세주소", "상세 도착지 추출 성공: $result")
+        }
+
+        return result
     }
 
     // ---------------------------------
@@ -904,6 +1089,62 @@ class CallCollectorService : AccessibilityService() {
 
             try {
                 when (phase) {
+
+                    CyclePhase.DETAIL_READ -> {
+                        val candidate = currentDetailCandidate
+                        if (candidate == null) {
+                            collectorLog("ERROR", "상세주소", "현재 처리 중인 콜 정보가 사라짐")
+                            startRefresh()
+                            return
+                        }
+
+                        val detailDestination = readDetailDestination(root)
+                        if (detailDestination.isNotBlank()) {
+                            database.updateDetailResult(
+                                candidate.origin,
+                                candidate.destination,
+                                false,
+                                candidate.waypoint,
+                                detailDestination,
+                                1,
+                                ""
+                            )
+                        } else {
+                            database.updateDetailResult(
+                                candidate.origin,
+                                candidate.destination,
+                                false,
+                                candidate.waypoint,
+                                "",
+                                2,
+                                "상세 도착지 텍스트 추출 실패"
+                            )
+                        }
+
+                        currentDetailCandidate = null
+                        phase = CyclePhase.DETAIL_RETURN
+                        val backed = performGlobalAction(GLOBAL_ACTION_BACK)
+                        if (!backed) {
+                            collectorLog("ERROR", "화면복귀", "상세 화면에서 뒤로가기 실행 실패")
+                            startRefresh()
+                        } else {
+                            collectorLog("INFO", "화면복귀", "상세 화면에서 콜 목록으로 복귀 요청")
+                            handler.removeCallbacks(this)
+                            handler.postDelayed(this, 900L)
+                        }
+                        return
+                    }
+
+                    CyclePhase.DETAIL_RETURN -> {
+                        if (root.packageName?.toString() != TARGET_PACKAGE) {
+                            collectorLog("WARN", "화면복귀", "카카오 목록 화면 복귀 확인 대기")
+                            handler.postDelayed(this, RETRY_INTERVAL)
+                            return
+                        }
+                        collectorLog("INFO", "화면복귀", "콜 목록 복귀 확인")
+                        startRefresh()
+                        return
+                    }
 
                     CyclePhase.REFRESH -> {
 
@@ -990,7 +1231,11 @@ class CallCollectorService : AccessibilityService() {
                         // 여기까지 도달하면 실제 터치 완료 콜백이 5번 발생한 상태다.
                         Log.d(TAG, "새로고침 5회 완료: 현재 화면 콜 수집")
 
-                        collectCards(root)
+                        val nextDetail = collectCards(root)
+                        if (nextDetail != null) {
+                            beginDetailCapture(nextDetail)
+                            return
+                        }
 
                         val fingerprint = getScreenFingerprint(root)
 
@@ -1135,6 +1380,8 @@ class CallCollectorService : AccessibilityService() {
         if (phase != CyclePhase.IDLE) return
 
         Log.d(TAG, "자동 콜 수집 순환 시작")
+        attemptedDetailKeys.clear()
+        collectorLog("INFO", "순환", "자동 콜 수집 순환 시작")
 
         showTouchBlockerOverlay()
         startRefresh()
@@ -1164,6 +1411,8 @@ class CallCollectorService : AccessibilityService() {
         unchangedScrollCount = 0
 
         Log.d(TAG, "위로 복귀 시작")
+        attemptedDetailKeys.clear()
+        collectorLog("INFO", "순환", "현재 목록 구간 상세 수집 시도 완료. 다음 순환에서 재시도 가능")
 
         handler.post(cycleRunnable)
     }
@@ -1180,6 +1429,8 @@ class CallCollectorService : AccessibilityService() {
         hideTouchBlockerOverlay()
 
         Log.d(TAG, "자동 콜 수집 순환 중지")
+        collectorLog("INFO", "순환", "자동 콜 수집 순환 중지")
+        currentDetailCandidate = null
         updateCollectorOverlay()
     }
 
