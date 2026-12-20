@@ -1991,21 +1991,30 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun stageName(stage: String): String = when (stage) {
-                "CALL_DECISION" -> "콜 판정"
-                "CALL_TIMING" -> "처리시간"
-                "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
-                "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
-                "ACCEPT_CLICKED" -> "수락 처리 성공"
-                "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
-                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
-                "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
-                "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
-                "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
-                "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
-                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
-                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-                else -> stage.ifBlank { "판정 기록" }
-            }
+            "CALL_DECISION" -> "콜 판정"
+            "CALL_TIMING" -> "처리시간"
+            "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
+            "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
+            "ACCEPT_CLICKED" -> "수락 처리 성공"
+            "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
+            "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+            "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
+            "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
+            "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
+            "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
+            "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+            "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
+            else -> stage.ifBlank { "판정 기록" }
+        }
+
+        todayItems.take(100).forEach { item ->
+            val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA)
+                .format(java.util.Date(item.optLong("time", 0L)))
+            val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+            val stage = item.optString("stage")
+            val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+            val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+            val fare = if (item.isNull("fare")) "" else " · ${item.optString("fare")}원"
             val decision = item.optString("decision").trim()
             val detail = automationReportDisplayDetail(item).trim()
 
