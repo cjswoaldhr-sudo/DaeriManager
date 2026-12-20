@@ -699,8 +699,8 @@ class CallCollectorService : AccessibilityService() {
     }
 
     /**
-     * 상단 근거리 팝업은 일반 콜카드와 별도로 원본 접근성 트리를 수집한다.
-     * 파싱 결과를 억지로 확정하지 않고, 실제 화면에 노출된 텍스트와 노드 정보를 로그에 남긴다.
+     * 상단 팝업만 따로 확인하기 위한 간단 진단.
+     * 실제 팝업 영역을 분리하지 못하면 화면 전체를 팝업 크기로 오인하지 않는다.
      */
     private fun captureTopPopupDiagnostics(root: AccessibilityNodeInfo) {
         val rootBounds = Rect()
@@ -722,7 +722,7 @@ class CallCollectorService : AccessibilityService() {
                 it == "도착지" || it == "도착" || it.contains("도착지")
             }
             val hasCallValue = hasFare(items) || hasDistance(items) ||
-                    Regex("""\d+\s*분""").containsMatchIn(joined)
+                    Regex("""\\d+\\s*분""").containsMatchIn(joined)
 
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
@@ -731,7 +731,7 @@ class CallCollectorService : AccessibilityService() {
 
             if (hasStart && hasDestination && hasCallValue &&
                 !bounds.isEmpty &&
-                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
+                bounds.top <= rootBounds.top + rootBounds.height() * 0.65f &&
                 area > 0L && area < bestArea
             ) {
                 bestNode = node
@@ -745,60 +745,79 @@ class CallCollectorService : AccessibilityService() {
         }
 
         findCandidate(root)
-        val popup = bestNode ?: run {
-            lastPopupRawSignature = ""
+
+        val popup = bestNode
+        if (popup == null) {
+            val noPopupSignature = "NO_ACCESSIBILITY_POPUP"
+            if (lastPopupRawSignature != noPopupSignature) {
+                lastPopupRawSignature = noPopupSignature
+                collectorLog(
+                    "INFO",
+                    "팝업진단",
+                    "팝업 인지=아니오; 내용=접근성 화면에서 팝업 후보 문구를 찾지 못함; " +
+                            "팝업 크기=확인불가; 화면 구분=팝업 영역 미확인"
+                )
+            }
             return
         }
 
         val popupBounds = Rect()
         popup.getBoundsInScreen(popupBounds)
-        val tree = StringBuilder()
-        var nodeCount = 0
-
-        fun dump(node: AccessibilityNodeInfo, depth: Int) {
-            if (nodeCount >= 100 || tree.length >= 7000) return
-            nodeCount++
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            val text = node.text?.toString().orEmpty()
-                .replace('\n', ' ').take(160)
-            val description = node.contentDescription?.toString().orEmpty()
-                .replace('\n', ' ').take(160)
-
-            tree.append(
-                "NODE#$nodeCount depth=$depth class=${node.className}" +
-                        " id=${node.viewIdResourceName.orEmpty()}" +
-                        " text=[$text] desc=[$description] bounds=$bounds" +
-                        " clickable=${node.isClickable} enabled=${node.isEnabled}" +
-                        " actions=${node.actionList}\n"
-            )
-
-            for (i in 0 until node.childCount) {
-                if (nodeCount >= 100 || tree.length >= 7000) break
-                val child = node.getChild(i) ?: continue
-                dump(child, depth + 1)
-            }
-        }
-
-        dump(popup, 0)
-
         val rawItems = mutableListOf<TextItem>()
         collectTextItems(popup, rawItems)
-        val rawText = rawItems.joinToString(" | ") { it.text }.take(2200)
-        val signature = (popupBounds.toString() + "|" + tree).hashCode().toString()
+
+        val rawText = rawItems.map { it.text.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" | ")
+            .take(900)
+
+        val fares = rawItems.map { it.text.trim() }
+            .filter { isFare(it) }.distinct()
+        val distances = rawItems.map { it.text.trim() }
+            .filter { isDistance(it) }.distinct()
+
+        val fillsMostScreen =
+            popupBounds.width() >= rootBounds.width() * 0.80f ||
+                    popupBounds.height() >= rootBounds.height() * 0.80f
+        val popupSize = if (fillsMostScreen) {
+            "확인불가(화면전체영역으로 잡힘)"
+        } else {
+            "가로=${popupBounds.width()}px, 세로=${popupBounds.height()}px"
+        }
+        val areaDescription = if (fillsMostScreen) {
+            "팝업과 하단목록 분리 실패"
+        } else {
+            if (fares.size > 1 || distances.size > 1) {
+                "팝업 후보영역(하단목록 혼합 가능)"
+            } else {
+                "팝업 후보영역"
+            }
+        }
+        val hasStartLabel = rawItems.any {
+            it.text.contains("출발지") || it.text.trim() == "출발"
+        }
+        val hasDestinationLabel = rawItems.any {
+            it.text.contains("도착지") || it.text.trim() == "도착"
+        }
+        val contentStatus = if (
+            hasStartLabel && hasDestinationLabel &&
+            fares.isNotEmpty() && distances.isNotEmpty()
+        ) "기본항목문구 확인" else "내용 일부/전체 인식 실패"
+
+        val message =
+            "팝업 인지=예; 팝업 크기=$popupSize; 화면 구분=$areaDescription; " +
+                    "내용인식=$contentStatus; 출발표시=${if (hasStartLabel) "있음" else "없음"}; " +
+                    "도착표시=${if (hasDestinationLabel) "있음" else "없음"}; " +
+                    "금액=${fares.ifEmpty { listOf("인식실패") }}; " +
+                    "거리=${distances.ifEmpty { listOf("인식실패") }}; " +
+                    "원본텍스트=[$rawText]"
+
+        val signature = message.hashCode().toString()
         if (signature == lastPopupRawSignature) return
         lastPopupRawSignature = signature
 
-        val fares = rawItems.map { it.text.trim() }.filter { isFare(it) }.distinct()
-        val distances = rawItems.map { it.text.trim() }.filter { isDistance(it) }.distinct()
-
-        collectorLog(
-            "INFO",
-            "상단팝업원본",
-            "상단 팝업 후보 감지; popupBounds=$popupBounds; nodeCount=$nodeCount" +
-                    "; 금액후보=$fares; 거리후보=$distances" +
-                    "; rawText=[$rawText]; ACCESSIBILITY_TREE=[$tree]"
-        )
+        collectorLog("INFO", "팝업진단", message)
     }
 
     private fun isFare(text: String): Boolean {
