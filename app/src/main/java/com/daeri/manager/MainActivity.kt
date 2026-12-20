@@ -1099,9 +1099,9 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG
             ).show()
         }
-        // 진단로그는 모든 설정 UI의 맨 마지막에 배치한다.
-        (helpButton.parent as? ViewGroup)?.let { parent ->
-            addTodayAutomationDiagnosticsSection(parent, parent.childCount)
+        // 진단로그는 출발지 추가 버튼 바로 아래, 화면의 가장 마지막에 배치한다.
+        (addGroupButton.parent as? ViewGroup)?.let { parent ->
+            addTodayAutomationDiagnosticsSection(parent, parent.indexOfChild(addGroupButton) + 1)
         }
 
     }
@@ -1117,7 +1117,7 @@ class MainActivity : AppCompatActivity() {
         todayDiagnosticsExpanded = false
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xFFF7F9FC.toInt())
                 setStroke(dp(1), 0xFFE0E6EF.toInt())
@@ -1132,10 +1132,10 @@ class MainActivity : AppCompatActivity() {
 
         val title = TextView(this).apply {
             text = "오늘 자동수락 진단 로그  ▾"
-            textSize = 14f
-            setTextColor(0xFF26374A.toInt())
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(7), 0, dp(7))
+            textSize = 12f
+            setTextColor(0xFF68778C.toInt())
+            setTypeface(null, android.graphics.Typeface.NORMAL)
+            setPadding(0, dp(2), 0, dp(2))
         }
         header.addView(title, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -1143,18 +1143,20 @@ class MainActivity : AppCompatActivity() {
 
         val refreshButton = Button(this).apply {
             text = "새로고침"
-            textSize = 11f
-            minHeight = dp(36)
-            setPadding(dp(8), 0, dp(8), 0)
+            textSize = 10f
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener { refreshTodayAutomationDiagnostics() }
         }
         header.addView(refreshButton)
 
         val exportButton = Button(this).apply {
             text = "CSV 내보내기"
-            textSize = 11f
-            minHeight = dp(36)
-            setPadding(dp(8), 0, dp(8), 0)
+            textSize = 10f
+            minHeight = dp(30)
+            minimumHeight = dp(30)
+            setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener {
                 exportTodayDiagnosticsCsvLauncher.launch("오늘_자동수락_진단로그.csv")
             }
@@ -1166,7 +1168,8 @@ class MainActivity : AppCompatActivity() {
             text = "오늘 기록을 불러오는 중..."
             textSize = 11f
             setTextColor(0xFF68778C.toInt())
-            setPadding(0, dp(3), 0, dp(8))
+            setPadding(0, dp(2), 0, dp(4))
+            visibility = android.view.View.GONE
         }
         todayDiagnosticsSummary = summary
         card.addView(summary)
@@ -1178,6 +1181,12 @@ class MainActivity : AppCompatActivity() {
         title.setOnClickListener {
             todayDiagnosticsExpanded = !todayDiagnosticsExpanded
             diagnosticsContent.visibility =
+                if (todayDiagnosticsExpanded) android.view.View.VISIBLE
+                else android.view.View.GONE
+            scroll.visibility =
+                if (todayDiagnosticsExpanded) android.view.View.VISIBLE
+                else android.view.View.GONE
+            summary.visibility =
                 if (todayDiagnosticsExpanded) android.view.View.VISIBLE
                 else android.view.View.GONE
             title.text = if (todayDiagnosticsExpanded) {
@@ -1193,8 +1202,10 @@ class MainActivity : AppCompatActivity() {
             addView(diagnosticsContent)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(300)
-            )
+                dp(220)
+            ).apply {
+                visibility = android.view.View.GONE
+            }
         }
 
         val description = TextView(this).apply {
