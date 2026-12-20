@@ -450,7 +450,15 @@ class CollectorActivity : Activity() {
         }
 
         // 수집 진단 로그: 화면 맨 아래, 기본 접힘
-        val logCard = createCard()
+        val logCard = createCard().apply {
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFF7F9FC.toInt())
+                setStroke(dp(1), 0xFFB8C9E0.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+            elevation = 0f
+        }
         val logContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -473,11 +481,8 @@ class CollectorActivity : Activity() {
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
-        val refreshLogsButton = createButton(
-            "새로고침",
-            Color.rgb(232, 241, 255),
-            colorPrimary
-        ).apply {
+        val refreshLogsButton = Button(this).apply {
+            text = "새로고침"
             textSize = 10f
             minHeight = dp(32)
             minimumHeight = dp(32)
@@ -486,11 +491,8 @@ class CollectorActivity : Activity() {
         logHeader.addView(refreshLogsButton)
         refreshLogsButton.setOnClickListener { refreshLogs() }
 
-        val clearLogsButton = createButton(
-            "로그 비우기",
-            Color.rgb(240, 242, 245),
-            colorSubText
-        ).apply {
+        val clearLogsButton = Button(this).apply {
+            text = "로그 비우기"
             textSize = 10f
             minHeight = dp(32)
             minimumHeight = dp(32)
@@ -509,10 +511,8 @@ class CollectorActivity : Activity() {
                 .show()
         }
 
-        val exportPopupLogsButton = createButton(
-            "CSV 내보내기",
-            colorPrimary
-        ).apply {
+        val exportPopupLogsButton = Button(this).apply {
+            text = "CSV 내보내기"
             textSize = 10f
             minHeight = dp(32)
             minimumHeight = dp(32)
