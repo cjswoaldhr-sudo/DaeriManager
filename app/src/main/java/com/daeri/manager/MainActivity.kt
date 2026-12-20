@@ -1359,10 +1359,10 @@ class MainActivity : AppCompatActivity() {
         todayDiagnosticsExpanded = false
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(0xFFF7F9FC.toInt())
-                setStroke(dp(1), 0xFFE0E6EF.toInt())
+                setStroke(dp(1), 0xFFB8C9E0.toInt())
                 cornerRadius = dp(10).toFloat()
             }
         }
@@ -1376,8 +1376,9 @@ class MainActivity : AppCompatActivity() {
             text = "오늘 자동수락 진단 로그  ▾"
             textSize = 12f
             setTextColor(0xFF68778C.toInt())
-            setTypeface(null, android.graphics.Typeface.NORMAL)
-            setPadding(0, dp(2), 0, dp(2))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            isClickable = true
+            setPadding(0, dp(4), 0, dp(4))
         }
         header.addView(title, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
@@ -1386,8 +1387,8 @@ class MainActivity : AppCompatActivity() {
         val refreshButton = Button(this).apply {
             text = "새로고침"
             textSize = 10f
-            minHeight = dp(30)
-            minimumHeight = dp(30)
+            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener { refreshTodayAutomationDiagnostics() }
         }
@@ -1396,8 +1397,8 @@ class MainActivity : AppCompatActivity() {
         val clearButton = Button(this).apply {
             text = "로그 비우기"
             textSize = 10f
-            minHeight = dp(30)
-            minimumHeight = dp(30)
+            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
@@ -1415,8 +1416,8 @@ class MainActivity : AppCompatActivity() {
         val exportButton = Button(this).apply {
             text = "CSV 내보내기"
             textSize = 10f
-            minHeight = dp(30)
-            minimumHeight = dp(30)
+            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener {
                 exportTodayDiagnosticsCsvLauncher.launch("오늘_자동수락_진단로그.csv")
