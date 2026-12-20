@@ -390,6 +390,17 @@ class CollectorActivity : Activity() {
             logTitle,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
+        val refreshLogsButton = createButton(
+            "새로고침",
+            Color.rgb(232, 241, 255),
+            colorPrimary
+        ).apply {
+            textSize = 11f
+            minHeight = dp(38)
+        }
+        logHeader.addView(refreshLogsButton)
+        refreshLogsButton.setOnClickListener { refreshLogs() }
+
         val clearLogsButton = createButton(
             "로그 비우기",
             Color.rgb(240, 242, 245),
@@ -401,7 +412,7 @@ class CollectorActivity : Activity() {
         logHeader.addView(clearLogsButton)
         logCard.addView(logHeader)
         val logDescription = createText(
-            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 100건까지 표시됩니다.",
+            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 60건까지 표시됩니다.",
             11f,
             colorSubText
         )
