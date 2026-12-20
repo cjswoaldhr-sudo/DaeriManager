@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
+    private lateinit var exportTodayDiagnosticsCsvLauncher: ActivityResultLauncher<String>
     private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
 
     private data class DestinationViews(
@@ -336,6 +337,12 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.CreateDocument("text/csv")
         ) { uri ->
             if (uri != null) exportAutomationReportsToCsv(uri)
+        }
+
+        exportTodayDiagnosticsCsvLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("text/csv")
+        ) { uri ->
+            if (uri != null) exportTodayAutomationDiagnosticsToCsv(uri)
         }
 
         importSettingsLauncher = registerForActivityResult(
@@ -914,7 +921,6 @@ class MainActivity : AppCompatActivity() {
                 parent.addView(reportsButton, index + 1, ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
                 ))
-                addTodayAutomationDiagnosticsSection(parent, index + 2)
             }
         }
 
@@ -1093,6 +1099,11 @@ class MainActivity : AppCompatActivity() {
                 Toast.LENGTH_LONG
             ).show()
         }
+        // 진단로그는 모든 설정 UI의 맨 마지막에 배치한다.
+        (helpButton.parent as? ViewGroup)?.let { parent ->
+            addTodayAutomationDiagnosticsSection(parent, parent.childCount)
+        }
+
     }
 
     // --------------------------------------------------
@@ -1126,7 +1137,6 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, android.graphics.Typeface.BOLD)
             setPadding(0, dp(7), 0, dp(7))
         }
-
         header.addView(title, LinearLayout.LayoutParams(
             0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
         ))
@@ -1139,6 +1149,17 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { refreshTodayAutomationDiagnostics() }
         }
         header.addView(refreshButton)
+
+        val exportButton = Button(this).apply {
+            text = "CSV 내보내기"
+            textSize = 11f
+            minHeight = dp(36)
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener {
+                exportTodayDiagnosticsCsvLauncher.launch("오늘_자동수락_진단로그.csv")
+            }
+        }
+        header.addView(exportButton)
         card.addView(header)
 
         val summary = TextView(this).apply {
@@ -1154,7 +1175,6 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = android.view.View.GONE
         }
-        // 제목 클릭 리스너에서 사용할 수 있도록 뷰 생성 후 연결한다.
         title.setOnClickListener {
             todayDiagnosticsExpanded = !todayDiagnosticsExpanded
             diagnosticsContent.visibility =
@@ -1205,6 +1225,94 @@ class MainActivity : AppCompatActivity() {
         )
 
         refreshTodayAutomationDiagnostics()
+    }
+
+    private fun exportTodayAutomationDiagnosticsToCsv(uri: Uri) {
+        try {
+            val raw = preferences.getString("automationReports", "[]") ?: "[]"
+            val reports = JSONArray(raw)
+
+            val calendar = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val startOfToday = calendar.timeInMillis
+            val endOfToday = startOfToday + 24L * 60L * 60L * 1000L
+
+            fun csv(value: String): String =
+                "\"" + value.replace("\"", "\"\"") + "\""
+
+            fun stageName(stage: String): String = when (stage) {
+                "CALL_DECISION" -> "콜 판정"
+                "CALL_TIMING" -> "처리시간"
+                "DETAIL_ENTER_CLICKED" -> "상세 진입 클릭"
+                "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
+                "ACCEPT_CLICKED" -> "수락 버튼 클릭 성공"
+                "POPUP_ACCEPT_CLICKED" -> "상단 팝업 선택 클릭"
+                "POPUP_DETECTED" -> "상단 팝업 감지"
+                "POPUP_CLOSE_COORDINATE_SENT" -> "팝업 X 좌표 터치 전송"
+                "POPUP_DISMISSED" -> "팝업 닫힘 확인"
+                "POPUP_CLOSE_STILL_VISIBLE" -> "팝업 닫힘 실패 - 그대로 남음"
+                "POPUP_CLOSE_CANCELLED" -> "팝업 X 터치 취소"
+                "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
+                "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
+                "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
+                "POPUP_SELECT_CLICK_FAILED" -> "팝업 선택 클릭 실패"
+                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
+                "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
+                else -> stage.ifBlank { "기타 기록" }
+            }
+
+            val lines = mutableListOf(
+                listOf("시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                    .joinToString(",") { csv(it) }
+            )
+            val dateFormat = java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss.SSS",
+                java.util.Locale.KOREA
+            )
+
+            var exportedCount = 0
+            for (i in 0 until reports.length()) {
+                val item = reports.optJSONObject(i) ?: continue
+                val timestamp = item.optLong("time", 0L)
+                if (timestamp < startOfToday || timestamp >= endOfToday) continue
+
+                val time = dateFormat.format(java.util.Date(timestamp))
+                val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+                val stage = stageName(item.optString("stage"))
+                val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+                val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+                val fare = if (item.isNull("fare")) "" else item.optString("fare")
+                val decision = item.optString("decision")
+                val detail = item.optString("detail")
+
+                lines.add(
+                    listOf(time, strategy, stage, origin, destination, fare, decision, detail)
+                        .joinToString(",") { csv(it) }
+                )
+                exportedCount++
+            }
+
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\uFEFF")
+                writer.write(lines.joinToString("\r\n"))
+            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
+
+            Toast.makeText(
+                this,
+                "오늘 자동수락 진단로그 ${exportedCount}건을 CSV로 저장했습니다.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "진단로그 CSV 내보내기 실패: ${e.message ?: "알 수 없는 오류"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun refreshTodayAutomationDiagnostics() {
