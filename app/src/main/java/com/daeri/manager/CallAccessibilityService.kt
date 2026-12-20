@@ -2776,8 +2776,22 @@ class CallAccessibilityService : AccessibilityService() {
         val matchedRule = selectedRule.rule
         val ruleConflict = selectedRule.conflict
 
+        // 공란 목적지 규칙은 특정 목적지 규칙과 별개로 추가 금액 조건으로 검사한다.
+        // 출발지 전용 공란 규칙이 있으면 그것을 우선하고, 없으면 출발지 공통 공란 규칙을 사용한다.
+        val blankRuleForAmount = originSpecificRules.firstOrNull {
+            it.destination.isBlank()
+        } ?: defaultRules.firstOrNull {
+            it.destination.isBlank()
+        }
+
         // 목적지 입력란에 저장된 금액을 그대로 실제 최소 수락 금액으로 사용한다.
         val adjustedMinPrice = matchedRule?.minPrice
+        val blankRuleFareMet = blankRuleForAmount != null &&
+                fare != null && fare >= blankRuleForAmount.minPrice
+        val lowestApplicableMinPrice = listOfNotNull(
+            adjustedMinPrice,
+            blankRuleForAmount?.minPrice
+        ).minOrNull()
 
         val ruleDiagnostic =
             "규칙 진단: 경유=$hasWaypoint, " +
@@ -2789,7 +2803,8 @@ class CallAccessibilityService : AccessibilityService() {
                     "최종선택=${matchedRule?.origin}/${matchedRule?.destination}, " +
                     "분류=${matchedRule?.priority ?: "없음"}, " +
                     "충돌=${ruleConflict ?: "없음"}, " +
-                    "목적지최소금액=${adjustedMinPrice ?: "없음"}원"
+                    "목적지최소금액=${adjustedMinPrice ?: "없음"}원, " +
+                    "공란추가규칙=${blankRuleForAmount?.minPrice ?: "없음"}원"
 
         val ruleDiagnosticKey = listOf(
             normalizedOrigin,
@@ -2860,11 +2875,15 @@ class CallAccessibilityService : AccessibilityService() {
             isRecommendedFare && recommendedFareEnabled ->
                 "수락 후보: 추천가 적용 (최소 금액 제한 해제)"
 
-            adjustedMinPrice != null && fare >= adjustedMinPrice ->
-                "수락 후보: 출발지/도착지 및 최소 금액 조건 충족"
+            (adjustedMinPrice != null && fare >= adjustedMinPrice) || blankRuleFareMet ->
+                if (blankRuleFareMet && (adjustedMinPrice == null || fare < adjustedMinPrice)) {
+                    "수락 후보: 공란 목적지 추가 최소 금액 조건 충족"
+                } else {
+                    "수락 후보: 출발지/도착지 및 최소 금액 조건 충족"
+                }
 
             else ->
-                "제외: 최소 금액 미달 (기준 ${"%,d원".format(adjustedMinPrice ?: matchedRule.minPrice)}원)"
+                "제외: 최소 금액 미달 (적용 기준 ${"%,d원".format(lowestApplicableMinPrice ?: matchedRule.minPrice)}원)"
         }
 
         appendAutomationReport(
@@ -2882,6 +2901,8 @@ class CallAccessibilityService : AccessibilityService() {
                 append("최종분류=${matchedRule?.priority ?: "없음"}; ")
                 append("규칙충돌=${ruleConflict ?: "없음"}; ")
                 append("목적지최소=${adjustedMinPrice ?: "없음"}; ")
+                append("공란추가규칙=${blankRuleForAmount?.minPrice ?: "없음"}; ")
+                append("공란금액충족=$blankRuleFareMet; ")
                 append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
             },
             fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|")
