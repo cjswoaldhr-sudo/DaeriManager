@@ -20,8 +20,16 @@ internal object PopupAccessibilityDiagnostics {
         val textValues = mutableListOf<String>()
         val descriptionValues = mutableListOf<String>()
         val otherValues = mutableListOf<String>()
+        val windows: List<AccessibilityWindowInfo>? = try { service.windows } catch (_: Exception) { null }
+        val display = DisplayMetrics()
+        try {
+            @Suppress("DEPRECATION")
+            (service.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
+                .defaultDisplay.getRealMetrics(display)
+        } catch (_: Exception) {}
         var nodeCount = 0
         var truncated = false
+        val closeCandidates = linkedSetOf<String>()
         fun clean(value: CharSequence?): String = value?.toString()?.replace("\n", " ")?.replace("\r", " ")?.trim().orEmpty()
         fun dumpNode(node: AccessibilityNodeInfo, depth: Int, tree: StringBuilder) {
             if (nodeCount >= MAX_NODES || output.length + tree.length >= MAX_TREE_CHARS) { truncated = true; return }
@@ -45,6 +53,23 @@ internal object PopupAccessibilityDiagnostics {
                 otherValues.addAll(listOf(hint, pane, tooltip, state).filter { it.isNotBlank() })
             }
             val actions = try { node.actionList.joinToString(",") { it.id.toString() + ":" + clean(it.label) } } catch (_: Exception) { "확인실패" }
+            val isTopRight = display.widthPixels > 0 &&
+                bounds.centerX() >= (display.widthPixels * 0.72f).toInt() &&
+                bounds.top >= 0 &&
+                bounds.top <= (display.heightPixels * 0.28f).toInt()
+            val closeText = listOf(text, desc, clean(node.viewIdResourceName))
+                .any { value -> value.contains("닫기") || value == "X" || value == "×" || value.contains("close", ignoreCase = true) }
+            if (isTopRight && (node.isClickable || closeText)) {
+                closeCandidates.add(
+                    "class=" + clean(node.className) +
+                    " id=" + node.viewIdResourceName.orEmpty() +
+                    " text=[" + text + "] desc=[" + desc + "]" +
+                    " bounds=" + bounds +
+                    " clickable=" + node.isClickable +
+                    " enabled=" + node.isEnabled +
+                    " actions=[" + actions + "]"
+                )
+            }
             tree.append("NODE#" + nodeCount + " depth=" + depth + " pkg=" + clean(node.packageName) +
                 " class=" + clean(node.className) + " id=" + node.viewIdResourceName.orEmpty() +
                 " text=[" + text + "] desc=[" + desc + "] " + extra.joinToString(" ") +
@@ -63,13 +88,6 @@ internal object PopupAccessibilityDiagnostics {
         }
         val eventTexts = event.text.map { clean(it) }.filter { it.isNotBlank() }
         val eventDescription = clean(event.contentDescription)
-        val windows: List<AccessibilityWindowInfo>? = try { service.windows } catch (_: Exception) { null }
-        val display = DisplayMetrics()
-        try {
-            @Suppress("DEPRECATION")
-            (service.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
-                .defaultDisplay.getRealMetrics(display)
-        } catch (_: Exception) {}
         output.append("수집경로=" + source + "; 수집시각=" + System.currentTimeMillis() +
             "; 이벤트=" + event.eventType + "; eventTime=" + event.eventTime +
             "; eventPackage=" + clean(event.packageName) + "; eventClass=" + clean(event.className) +
@@ -125,6 +143,10 @@ internal object PopupAccessibilityDiagnostics {
             val tree = StringBuilder()
             dumpNode(activeRoot, 0, tree)
             output.append("ACTIVE_ROOT_TREE {\n").append(tree).append("}\n")
+        }
+        output.append("상단우측_X후보수=" + closeCandidates.size + "\n")
+        closeCandidates.forEachIndexed { index, candidate ->
+            output.append("상단우측_X후보#" + index + " " + candidate + "\n")
         }
         val allText = (eventTexts + textValues).joinToString(" | ")
         val allDescriptions = (listOf(eventDescription) + descriptionValues).filter { it.isNotBlank() }.joinToString(" | ")
