@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var groupsContainer: LinearLayout
 
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
+    private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
 
     private data class DestinationViews(
@@ -324,6 +325,12 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.CreateDocument("application/json")
         ) { uri ->
             if (uri != null) exportSettingsToFile(uri)
+        }
+
+        exportAutomationCsvLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("text/csv")
+        ) { uri ->
+            if (uri != null) exportAutomationReportsToCsv(uri)
         }
 
         importSettingsLauncher = registerForActivityResult(
@@ -1207,6 +1214,77 @@ class MainActivity : AppCompatActivity() {
     // 도움말 화면
     // --------------------------------------------------
 
+    // --------------------------------------------------
+    // 자동화 판정 보고서 CSV 내보내기
+    // --------------------------------------------------
+
+    private fun exportAutomationReportsToCsv(uri: Uri) {
+        try {
+            val raw = preferences.getString("automationReports", "[]") ?: "[]"
+            val reports = JSONArray(raw)
+
+            fun csv(value: String): String =
+                "\"" + value.replace("\"", "\"\"") + "\""
+
+            fun stageName(stage: String): String = when (stage) {
+                "CALL_DECISION" -> "콜 판정"
+                "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
+                "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
+                "DETAIL_ENTER_CLICKED" -> "상세 화면 진입 시도"
+                "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
+                "POPUP_ACCEPT_CLICKED" -> "팝업 수락 버튼 클릭"
+                "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
+                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
+                else -> stage.ifBlank { "판정 기록" }
+            }
+
+            val lines = mutableListOf(
+                listOf("시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                    .joinToString(",") { csv(it) }
+            )
+
+            val dateFormat = java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss",
+                java.util.Locale.KOREA
+            )
+
+            for (i in 0 until reports.length()) {
+                val item = reports.optJSONObject(i) ?: continue
+                val time = dateFormat.format(java.util.Date(item.optLong("time")))
+                val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+                val stage = stageName(item.optString("stage"))
+                val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+                val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+                val fare = if (item.isNull("fare")) "" else item.optString("fare")
+                val decision = item.optString("decision")
+                val detail = item.optString("detail")
+
+                lines.add(
+                    listOf(time, strategy, stage, origin, destination, fare, decision, detail)
+                        .joinToString(",") { csv(it) }
+                )
+            }
+
+            // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙여 저장한다.
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\uFEFF")
+                writer.write(lines.joinToString("\r\n"))
+            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
+
+            Toast.makeText(
+                this,
+                "자동화 판정 보고서 ${lines.size - 1}건을 CSV로 저장했습니다.",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "CSV 내보내기에 실패했습니다: ${e.message ?: "알 수 없는 오류"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun showAutomationReportsDialog() {
         val raw = preferences.getString("automationReports", "[]") ?: "[]"
         val reports = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -1418,6 +1496,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("자동화 판정 보고서 · 최근 ${shownCount}건")
             .setView(scroll)
             .setPositiveButton("닫기", null)
+            .setNegativeButton("CSV 내보내기", null)
             .setNeutralButton("기록 삭제") { _, _ ->
                 AlertDialog.Builder(this)
                     .setMessage("저장된 자동화 판정 보고서를 모두 삭제할까요?")
@@ -1434,6 +1513,11 @@ class MainActivity : AppCompatActivity() {
             // 사용자 지정 보고서 영역이 반투명하게 보이지 않도록 완전한 흰색으로 고정
             dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.WHITE))
             dialog.window?.setDimAmount(0.35f)
+
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                val fileName = "자동화판정보고서_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.KOREA).format(java.util.Date())}.csv"
+                exportAutomationCsvLauncher.launch(fileName)
+            }
         }
         dialog.show()
     }
