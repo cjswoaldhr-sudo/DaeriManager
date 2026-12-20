@@ -146,8 +146,8 @@ internal object PopupAccessibilityDiagnostics {
         val message = (report + output.toString()).take(MAX_TREE_CHARS)
         // 시각만 다른 동일 트리는 중복 저장하지 않고, 실제 이벤트/노드 내용 변화는 보존한다.
         val signatureSource = message
-            .replace(Regex("수집시각=\\\\d+"), "수집시각=*")
-            .replace(Regex("eventTime=\\\\d+"), "eventTime=*")
+            .replace(Regex("수집시각=\\d+"), "수집시각=*")
+            .replace(Regex("eventTime=\\d+"), "eventTime=*")
         val signature = signatureSource.hashCode().toString()
         if (lastSignatures[source] == signature) return null
         lastSignatures[source] = signature
