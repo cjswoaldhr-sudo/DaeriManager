@@ -178,7 +178,7 @@ class CollectorActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         database = CollectorDatabase(this)
-        expandedDates.add(dateFormat.format(Date()))
+        expandedDates.add(database.getCurrentWorkDate())
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -436,7 +436,7 @@ class CollectorActivity : Activity() {
                     database.deleteAll()
 
                     expandedDates.clear()
-                    expandedDates.add(dateFormat.format(Date()))
+                    expandedDates.add(database.getCurrentWorkDate())
 
                     refreshList()
 
@@ -628,7 +628,7 @@ class CollectorActivity : Activity() {
     }
 
     private fun refreshList() {
-        val today = dateFormat.format(Date())
+        val today = database.getCurrentWorkDate()
         val calls = database.getCallsForDate(today)
 
         val totalFare = calls.sumOf { it.fare }
@@ -716,7 +716,7 @@ class CollectorActivity : Activity() {
             return
         }
 
-        val today = dateFormat.format(Date())
+        val today = database.getCurrentWorkDate()
 
         for (date in dates) {
             val calls = database.getCallsForDate(date)
