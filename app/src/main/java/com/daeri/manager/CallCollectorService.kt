@@ -910,7 +910,7 @@ class CallCollectorService : AccessibilityService() {
                 val status = database.getDetailStatus(
                     origin, destination, affiliate, waypoint
                 )
-                val key = listOf(origin, destination, fare.toString(), waypoint.toString())
+                val key = listOf(origin, destination, waypoint.toString())
                     .joinToString("|")
                 if (status != 1 && !attemptedDetailKeys.contains(key)) {
                     detailCandidates.add(
@@ -938,7 +938,6 @@ class CallCollectorService : AccessibilityService() {
         return listOf(
             candidate.origin,
             candidate.destination,
-            candidate.fare.toString(),
             candidate.waypoint.toString()
         ).joinToString("|")
     }
@@ -953,7 +952,7 @@ class CallCollectorService : AccessibilityService() {
             false,
             candidate.waypoint,
             "",
-            2,
+            0,
             "상세 화면 진입 대기 중"
         )
         collectorLog(
