@@ -83,6 +83,8 @@ class CallCollectorService : AccessibilityService() {
     private var detailReturnWaitCount = 0
     private var detailReadAttempts = 0
     private val attemptedDetailKeys = mutableSetOf<String>()
+    // 팝업 원본 로그 중복 저장 방지용
+    private var lastPopupRawSignature = ""
 
     private fun collectorLog(level: String, stage: String, message: String) {
         Log.println(
@@ -696,6 +698,106 @@ class CallCollectorService : AccessibilityService() {
         }
     }
 
+    /**
+     * 상단 근거리 팝업은 일반 콜카드와 별도로 원본 접근성 트리를 수집한다.
+     * 파싱 결과를 억지로 확정하지 않고, 실제 화면에 노출된 텍스트와 노드 정보를 로그에 남긴다.
+     */
+    private fun captureTopPopupDiagnostics(root: AccessibilityNodeInfo) {
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+        if (rootBounds.isEmpty) return
+
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestArea = Long.MAX_VALUE
+
+        fun findCandidate(node: AccessibilityNodeInfo) {
+            val items = mutableListOf<TextItem>()
+            collectTextItems(node, items)
+            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
+            val joined = texts.joinToString(" ")
+            val hasStart = texts.any {
+                it == "출발지" || it == "출발" || it.contains("출발지")
+            }
+            val hasDestination = texts.any {
+                it == "도착지" || it == "도착" || it.contains("도착지")
+            }
+            val hasCallValue = hasFare(items) || hasDistance(items) ||
+                    Regex("""\d+\s*분""").containsMatchIn(joined)
+
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val area = bounds.width().coerceAtLeast(0).toLong() *
+                    bounds.height().coerceAtLeast(0).toLong()
+
+            if (hasStart && hasDestination && hasCallValue &&
+                !bounds.isEmpty &&
+                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
+                area > 0L && area < bestArea
+            ) {
+                bestNode = node
+                bestArea = area
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                findCandidate(child)
+            }
+        }
+
+        findCandidate(root)
+        val popup = bestNode ?: return
+
+        val popupBounds = Rect()
+        popup.getBoundsInScreen(popupBounds)
+        val tree = StringBuilder()
+        var nodeCount = 0
+
+        fun dump(node: AccessibilityNodeInfo, depth: Int) {
+            if (nodeCount >= 100 || tree.length >= 7000) return
+            nodeCount++
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val text = node.text?.toString().orEmpty()
+                .replace('\n', ' ').take(160)
+            val description = node.contentDescription?.toString().orEmpty()
+                .replace('\n', ' ').take(160)
+
+            tree.append(
+                "NODE#$nodeCount depth=$depth class=${node.className}" +
+                        " id=${node.viewIdResourceName.orEmpty()}" +
+                        " text=[$text] desc=[$description] bounds=$bounds" +
+                        " clickable=${node.isClickable} enabled=${node.isEnabled}" +
+                        " actions=${node.actionList}\n"
+            )
+
+            for (i in 0 until node.childCount) {
+                if (nodeCount >= 100 || tree.length >= 7000) break
+                val child = node.getChild(i) ?: continue
+                dump(child, depth + 1)
+            }
+        }
+
+        dump(popup, 0)
+
+        val rawItems = mutableListOf<TextItem>()
+        collectTextItems(popup, rawItems)
+        val rawText = rawItems.joinToString(" | ") { it.text }.take(2200)
+        val signature = (popupBounds.toString() + "|" + tree).hashCode().toString()
+        if (signature == lastPopupRawSignature) return
+        lastPopupRawSignature = signature
+
+        val fares = rawItems.map { it.text.trim() }.filter { isFare(it) }.distinct()
+        val distances = rawItems.map { it.text.trim() }.filter { isDistance(it) }.distinct()
+
+        collectorLog(
+            "INFO",
+            "상단팝업원본",
+            "상단 팝업 후보 감지; popupBounds=$popupBounds; nodeCount=$nodeCount" +
+                    "; 금액후보=$fares; 거리후보=$distances" +
+                    "; rawText=[$rawText]; ACCESSIBILITY_TREE=[$tree]"
+        )
+    }
+
     private fun isFare(text: String): Boolean {
         return Regex(
             """^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$"""
@@ -1134,6 +1236,9 @@ class CallCollectorService : AccessibilityService() {
                 return
             }
 
+            // 수집 순환 중에도 상단 팝업 원본을 별도로 기록한다.
+            captureTopPopupDiagnostics(root)
+
             try {
                 when (phase) {
 
@@ -1564,7 +1669,36 @@ class CallCollectorService : AccessibilityService() {
                                 "x=$x, y=$y"
                     )
 
-                    return dispatchGesture(gesture, callback, null)
+                    // 전체 화면 터치 차단 오버레이가 앱으로 가는 터치를 가로채지 않도록
+                    // 새로고침 제스처를 보내기 직전에 잠시 제거한다.
+                    hideTouchBlockerOverlay()
+
+                    val wrappedCallback =
+                        object : AccessibilityService.GestureResultCallback() {
+                            override fun onCompleted(
+                                gestureDescription: GestureDescription
+                            ) {
+                                callback.onCompleted(gestureDescription)
+                                if (isCollectEnabled && !isCyclePaused) {
+                                    showTouchBlockerOverlay()
+                                }
+                            }
+
+                            override fun onCancelled(
+                                gestureDescription: GestureDescription
+                            ) {
+                                callback.onCancelled(gestureDescription)
+                                if (isCollectEnabled && !isCyclePaused) {
+                                    showTouchBlockerOverlay()
+                                }
+                            }
+                        }
+
+                    val dispatched = dispatchGesture(gesture, wrappedCallback, handler)
+                    if (!dispatched && isCollectEnabled && !isCyclePaused) {
+                        showTouchBlockerOverlay()
+                    }
+                    return dispatched
                 }
 
                 Log.w(TAG, "새로고침 글자 좌표를 가져오지 못함")
