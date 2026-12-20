@@ -457,13 +457,13 @@ class CollectorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logTitle = createText("수집 진단 로그  ▾", 18f, colorText, true).apply {
+        val logTitle = createText("상단 팝업 전용 진단 로그  ▾", 18f, colorText, true).apply {
             setPadding(0, dp(8), 0, dp(8))
             isClickable = true
             setOnClickListener {
                 logsExpanded = !logsExpanded
                 logContent.visibility = if (logsExpanded) View.VISIBLE else View.GONE
-                text = if (logsExpanded) "수집 진단 로그  ▴" else "수집 진단 로그  ▾"
+                text = if (logsExpanded) "상단 팝업 전용 진단 로그  ▴" else "상단 팝업 전용 진단 로그  ▾"
             }
         }
         logHeader.addView(
@@ -482,7 +482,7 @@ class CollectorActivity : Activity() {
         refreshLogsButton.setOnClickListener { refreshLogs() }
 
         val clearLogsButton = createButton(
-            "로그 비우기",
+            "팝업 로그 비우기",
             Color.rgb(240, 242, 245),
             colorSubText
         ).apply {
@@ -493,7 +493,7 @@ class CollectorActivity : Activity() {
         logCard.addView(logHeader)
 
         val logDescription = createText(
-            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 60건까지 표시됩니다.",
+            "상단 팝업 감지 여부, 크기, 인식된 내용만 표시합니다. 일반 콜 수집 로그는 여기서 제외됩니다.",
             11f,
             colorSubText
         )
@@ -509,10 +509,10 @@ class CollectorActivity : Activity() {
         clearLogsButton.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("진단 로그 비우기")
-                .setMessage("저장된 수집 진단 로그만 삭제할까요? 콜 데이터는 삭제되지 않습니다.")
+                .setMessage("팝업 전용 진단 로그만 삭제할까요? 콜 데이터와 다른 진단 로그는 유지됩니다.")
                 .setNegativeButton("취소", null)
                 .setPositiveButton("비우기") { _, _ ->
-                    database.clearCollectorLogs()
+                    database.clearPopupLogs()
                     refreshLogs()
                 }
                 .show()
@@ -634,10 +634,10 @@ class CollectorActivity : Activity() {
         if (!::logListContainer.isInitialized) return
         logListContainer.removeAllViews()
 
-        val logs = database.getRecentCollectorLogs(60)
+        val logs = database.getRecentPopupLogs(100)
         if (logs.isEmpty()) {
             val empty = createText(
-                "아직 기록된 로그가 없습니다. 수집을 시작하면 여기에 진행 상황이 표시됩니다.",
+                "아직 팝업 진단 기록이 없습니다. 상단 팝업이 감지되면 여기에 기록됩니다.",
                 12f,
                 colorSubText
             )
