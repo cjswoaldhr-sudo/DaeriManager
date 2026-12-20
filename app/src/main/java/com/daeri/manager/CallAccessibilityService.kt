@@ -1390,7 +1390,7 @@ class CallAccessibilityService : AccessibilityService() {
                 return true
             }
 
-            val dispatched = clickPopupClose(rootBounds, info, fingerprint)
+            val dispatched = clickPopupClose(rootBounds, popupNode, info, fingerprint)
             if (dispatched) {
                 lastPopupActionFingerprint = fingerprint
                 popupActionInProgress = true
@@ -1495,34 +1495,118 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * X 버튼의 실제 접근성 노드와 상위 노드 영역을 진단한다.
-     *
-     * 진단 단계에서는 ACTION_CLICK이나 부모 클릭, 좌표 터치를 실행하지 않는다.
-     * 로그로 실제 X 후보의 bounds와 부모 bounds를 확인한 뒤 안전한 터치 방식을 결정한다.
+     * 팝업 내부 우측 상단의 X 후보 노드를 찾는다.
+     * 클릭 가능한 노드를 우선하고, 없으면 해당 위치의 작은 이미지/뷰 노드를 후보로 사용한다.
+     * 팝업 본체나 팝업 바깥의 부모 노드는 절대 클릭 대상으로 반환하지 않는다.
      */
+    private fun findPopupCloseNode(popupNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val popupBounds = Rect()
+        popupNode.getBoundsInScreen(popupBounds)
+        if (popupBounds.isEmpty) return null
+
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = Int.MAX_VALUE
+
+        fun walk(node: AccessibilityNodeInfo) {
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            if (!bounds.isEmpty) {
+                val centerX = bounds.centerX()
+                val centerY = bounds.centerY()
+                val relativeX = (centerX - popupBounds.left).toFloat() / popupBounds.width().coerceAtLeast(1)
+                val relativeY = (centerY - popupBounds.top).toFloat() / popupBounds.height().coerceAtLeast(1)
+                val maxSide = dp(96)
+                val smallEnough = bounds.width() in 1..maxSide && bounds.height() in 1..maxSide
+                val inCloseArea = relativeX >= 0.76f && relativeY <= 0.42f
+                val label = listOf(
+                    node.text?.toString().orEmpty(),
+                    node.contentDescription?.toString().orEmpty(),
+                    node.viewIdResourceName.orEmpty()
+                ).joinToString(" ").lowercase()
+                val closeLabel = label.contains("닫기") || label.contains("close") ||
+                    label == "x" || label.contains("close_button")
+                if (smallEnough && inCloseArea && (node.isClickable || closeLabel)) {
+                    val area = bounds.width() * bounds.height()
+                    val score = area + if (node.isClickable) 0 else 100000
+                    if (score < bestScore) {
+                        best = node
+                        bestScore = score
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+
+        walk(popupNode)
+        return best
+    }
+
     /**
-     * 스크린샷에서 확인한 팝업 우측 상단 X 위치를 팝업 bounds 비율로 계산해 직접 터치한다.
-     * 팝업 전체나 부모 노드는 클릭하지 않으며, 터치 후 동일 팝업이 사라졌는지 확인한 경우에만 성공 처리한다.
-     */
-    /**
-     * 상단 팝업 X는 콜 정보 노드의 bounds가 아니라 화면 기준 위치로 터치한다.
-     * 제공된 전체 화면 스크린샷(945x2048)에서 X 중심은 화면 너비의 약 79.2%,
-     * 앱 콘텐츠 상단 기준 높이의 약 10.7% 지점이다.
+     * X 버튼 노드의 실제 Bounds를 우선 사용한다.
+     * 후보 노드가 클릭 가능하면 해당 노드만 클릭하고, 그렇지 않으면 그 노드 Bounds 중앙을 터치한다.
+     * X 후보를 찾지 못하면 잘못된 고정 좌표를 누르지 않고 실패를 기록한다.
      */
     private fun clickPopupClose(
         screenBounds: Rect,
+        popupNode: AccessibilityNodeInfo,
         info: CallInfo,
         fingerprint: String
     ): Boolean {
         if (screenBounds.isEmpty || screenBounds.width() < 300 || screenBounds.height() < 500) {
-            Log.w(TAG_ACTION, "팝업 X 터치 보류: 화면 영역이 비정상적임: $screenBounds")
+            Log.w(TAG_ACTION, "팝업 X 처리 보류: 화면 영역이 비정상적임: $screenBounds")
+            appendAutomationReport(
+                "POPUP_CLOSE_NODE_NOT_FOUND", info.origin, info.destination, info.fare,
+                info.decision, "화면 영역이 비정상적이어서 X 버튼 탐색을 중단함: $screenBounds",
+                fingerprint
+            )
             return false
         }
 
-        // 사용자가 스크린샷에서 직접 짚은 X 버튼 좌표.
-        val x = screenBounds.left + 975
-        val y = screenBounds.top + 372
+        val closeNode = findPopupCloseNode(popupNode)
+        if (closeNode == null) {
+            val popupBounds = Rect()
+            popupNode.getBoundsInScreen(popupBounds)
+            Log.w(TAG_ACTION, "팝업 X 접근성 노드 미발견: popup=$popupBounds, screen=$screenBounds")
+            appendAutomationReport(
+                "POPUP_CLOSE_NODE_NOT_FOUND", info.origin, info.destination, info.fare,
+                info.decision,
+                "팝업 내부 우측 상단에서 X 접근성 노드를 찾지 못함. 임의 좌표 터치는 안전을 위해 실행하지 않음. popup=$popupBounds",
+                fingerprint
+            )
+            return false
+        }
 
+        val closeBounds = Rect()
+        closeNode.getBoundsInScreen(closeBounds)
+        if (closeBounds.isEmpty) {
+            appendAutomationReport(
+                "POPUP_CLOSE_NODE_INVALID", info.origin, info.destination, info.fare,
+                info.decision, "X 후보 노드의 Bounds가 비어 있어 터치하지 않음", fingerprint
+            )
+            return false
+        }
+
+        popupCloseGestureInProgress = true
+        val clickedByNode = closeNode.isClickable &&
+            closeNode.isEnabled &&
+            closeNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+
+        if (clickedByNode) {
+            Log.w(TAG_ACTION, "팝업 X 접근성 노드 클릭 성공: bounds=$closeBounds")
+            appendAutomationReport(
+                "POPUP_CLOSE_NODE_CLICK_SENT", info.origin, info.destination, info.fare,
+                info.decision, "X 접근성 노드 ACTION_CLICK 전송 성공, bounds=$closeBounds",
+                fingerprint
+            )
+            verifyPopupCloseAfterAction(info, fingerprint, "X 접근성 노드 클릭")
+            return true
+        }
+
+        val x = closeBounds.centerX()
+        val y = closeBounds.centerY()
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
             lineTo(x.toFloat(), y.toFloat())
@@ -1531,12 +1615,11 @@ class CallAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
             .build()
 
-        popupCloseGestureInProgress = true
-        Log.w(TAG_ACTION, "제외 팝업 X 좌표 터치 전송: x=$x, y=$y, 기준화면=$screenBounds")
+        Log.w(TAG_ACTION, "팝업 X Bounds 중앙 터치 전송: x=$x, y=$y, node=$closeBounds, clickable=${closeNode.isClickable}")
         appendAutomationReport(
             "POPUP_CLOSE_COORDINATE_SENT", info.origin, info.destination, info.fare,
             info.decision,
-            "X 고정좌표 터치 전송 x=$x, y=$y, 화면영역=$screenBounds (접근성 X 노드 직접탐색 아님)",
+            "고정좌표 대신 X 후보 노드 Bounds 중앙 터치 x=$x, y=$y, node=$closeBounds, clickable=${closeNode.isClickable}",
             fingerprint
         )
 
@@ -1545,50 +1628,17 @@ class CallAccessibilityService : AccessibilityService() {
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
                     popupCloseGestureInProgress = false
-                    handler.postDelayed({
-                        val currentRoot = rootInActiveWindow
-                        if (currentRoot == null ||
-                            currentRoot.packageName?.toString() != TARGET_PACKAGE
-                        ) {
-                            Log.w(TAG_ACTION, "팝업 X 터치 후 확인 보류: 콜 화면을 확인할 수 없음")
-                            appendAutomationReport(
-                                "POPUP_CLOSE_VERIFY_UNAVAILABLE", info.origin, info.destination, info.fare,
-                                info.decision, "X 터치 후 콜 화면을 확인할 수 없어 닫힘 여부 판정 불가", fingerprint
-                            )
-                            popupActionInProgress = false
-                            return@postDelayed
-                        }
-
-                        val currentPopup = findTopPopupNode(currentRoot)
-                        val currentInfo = currentPopup?.let { analyzeCall(it) }
-                        val samePopupStillVisible =
-                            currentInfo != null && createFingerprint(currentInfo) == fingerprint
-
-                        if (!samePopupStillVisible) {
-                            Log.w(TAG_ACTION, "제외 팝업 X 닫힘 확인: ${info.origin} → ${info.destination}")
-                            appendAutomationReport(
-                                "POPUP_DISMISSED", info.origin, info.destination, info.fare,
-                                info.decision, "화면 기준 X 좌표 터치 후 기존 팝업이 사라진 것을 확인", fingerprint
-                            )
-                        } else {
-                            Log.w(TAG_ACTION, "팝업 X 터치 후에도 동일 팝업이 남아 있음. 성공 보고 생략")
-                            appendAutomationReport(
-                                "POPUP_CLOSE_STILL_VISIBLE", info.origin, info.destination, info.fare,
-                                info.decision, "X 좌표 터치 후에도 동일 팝업이 남아 있음. 좌표 오차 또는 닫기 실패 확인 필요",
-                                fingerprint
-                            )
-                        }
-                        popupActionInProgress = false
-                    }, 350L)
+                    verifyPopupCloseAfterAction(info, fingerprint, "X Bounds 중앙 터치")
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
                     popupCloseGestureInProgress = false
                     popupActionInProgress = false
-                    Log.w(TAG_ACTION, "팝업 X 좌표 터치 취소: 성공 보고 생략")
+                    Log.w(TAG_ACTION, "팝업 X Bounds 중앙 터치 취소")
                     appendAutomationReport(
                         "POPUP_CLOSE_CANCELLED", info.origin, info.destination, info.fare,
-                        info.decision, "X 좌표 터치 제스처가 시스템에서 취소됨", fingerprint
+                        info.decision, "X 후보 Bounds 중앙 터치 제스처가 시스템에서 취소됨",
+                        fingerprint
                     )
                 }
             },
@@ -1598,14 +1648,57 @@ class CallAccessibilityService : AccessibilityService() {
         if (!dispatched) {
             popupCloseGestureInProgress = false
             popupActionInProgress = false
-            Log.e(TAG_ACTION, "팝업 X 좌표 터치 전달 실패")
+            Log.e(TAG_ACTION, "팝업 X Bounds 중앙 터치 전달 실패")
             appendAutomationReport(
                 "POPUP_CLOSE_DISPATCH_FAILED", info.origin, info.destination, info.fare,
-                info.decision, "dispatchGesture가 X 좌표 터치 전달에 실패함", fingerprint
+                info.decision, "X 후보 Bounds 중앙 터치 dispatchGesture 전달 실패: $closeBounds",
+                fingerprint
             )
             return false
         }
         return true
+    }
+
+    private fun verifyPopupCloseAfterAction(
+        info: CallInfo,
+        fingerprint: String,
+        actionDescription: String
+    ) {
+        handler.postDelayed({
+            val currentRoot = rootInActiveWindow
+            if (currentRoot == null || currentRoot.packageName?.toString() != TARGET_PACKAGE) {
+                Log.w(TAG_ACTION, "팝업 X 동작 후 확인 불가: 콜 화면을 확인할 수 없음")
+                appendAutomationReport(
+                    "POPUP_CLOSE_VERIFY_UNAVAILABLE", info.origin, info.destination, info.fare,
+                    info.decision, "$actionDescription 후 콜 화면을 확인할 수 없어 닫힘 여부 판정 불가",
+                    fingerprint
+                )
+                popupActionInProgress = false
+                return@postDelayed
+            }
+
+            val currentPopup = findTopPopupNode(currentRoot)
+            val currentInfo = currentPopup?.let { analyzeCall(it) }
+            val samePopupStillVisible =
+                currentInfo != null && createFingerprint(currentInfo) == fingerprint
+
+            if (!samePopupStillVisible) {
+                Log.w(TAG_ACTION, "팝업 X 닫힘 확인: ${info.origin} → ${info.destination}")
+                appendAutomationReport(
+                    "POPUP_DISMISSED", info.origin, info.destination, info.fare,
+                    info.decision, "$actionDescription 후 기존 팝업이 사라진 것을 확인",
+                    fingerprint
+                )
+            } else {
+                Log.w(TAG_ACTION, "팝업 X 동작 후에도 동일 팝업이 남아 있음")
+                appendAutomationReport(
+                    "POPUP_CLOSE_STILL_VISIBLE", info.origin, info.destination, info.fare,
+                    info.decision, "$actionDescription 후에도 동일 팝업이 남아 있음. X 노드 탐색 위치 또는 클릭 동작 확인 필요",
+                    fingerprint
+                )
+            }
+            popupActionInProgress = false
+        }, 350L)
     }
 
     // --------------------------------------------------
