@@ -722,7 +722,7 @@ class CallCollectorService : AccessibilityService() {
                 it == "도착지" || it == "도착" || it.contains("도착지")
             }
             val hasCallValue = hasFare(items) || hasDistance(items) ||
-                    Regex("""\\d+\\s*분""").containsMatchIn(joined)
+                    Regex("""\d+\s*분""").containsMatchIn(joined)
 
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
