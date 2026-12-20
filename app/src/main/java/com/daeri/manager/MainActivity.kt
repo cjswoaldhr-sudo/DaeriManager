@@ -2210,7 +2210,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             showText = true
             textSize = 11f
             setTextColor(Color.WHITE)
-            switchMinWidth = dp(58)
+            switchMinWidth = dp(116)
             setPadding(0, 0, dp(4), 0)
             thumbTintList = ColorStateList.valueOf(Color.WHITE)
             trackTintList = ColorStateList(
