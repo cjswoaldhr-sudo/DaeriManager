@@ -1370,9 +1370,9 @@ class CallAccessibilityService : AccessibilityService() {
             return false
         }
 
-        // 스크린샷 기준 X 버튼 중심: 화면 가로 79.2%, 세로 13.5%.
-        val x = (screenBounds.left + screenBounds.width() * 0.792f).toInt()
-        val y = (screenBounds.top + screenBounds.height() * 0.135f).toInt()
+        // 사용자가 스크린샷에서 직접 짚은 X 버튼 좌표.
+        val x = screenBounds.left + 975
+        val y = screenBounds.top + 372
 
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
