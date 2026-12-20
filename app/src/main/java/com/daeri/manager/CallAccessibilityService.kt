@@ -3003,46 +3003,66 @@ class CallAccessibilityService : AccessibilityService() {
             Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it)
         }.orEmpty()
 
+        // 팝업의 '도착' 라벨 자체나 한 글자짜리 조각을 목적지로 오인하지 않는다.
+        // 실제 목적지 값은 보통 도착 라벨 오른쪽 같은 행에 배치되므로 좌표 관계를 우선 사용한다.
+        fun normalizedItemText(item: TextItem): String =
+            item.text.replace('\u00A0', ' ').replace('\n', ' ').trim()
+
+        fun isPopupMetaText(value: String): Boolean {
+            return value.isBlank() ||
+                value == "출발" || value == "도착" ||
+                value == "출발지" || value == "도착지" ||
+                value == "실제수익" ||
+                Regex("""^\d+(?:\.\d+)?\s?km$""").matches(value) ||
+                Regex("""^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$""").matches(value) ||
+                Regex("""^약?\s*\d+\s*분(?:운행)?$""").matches(value.replace(" ", "")) ||
+                value.contains("제휴") || value.contains("경유") ||
+                value.contains("추천가") || value.contains("콜밭도착") ||
+                value.contains("실제수익") || value.contains("현금") ||
+                value.contains("카드") || value.contains("확정") ||
+                value == "지"
+        }
+
+        val destinationLabel = items.firstOrNull { item ->
+            normalizedItemText(item) == "도착" ||
+                normalizedItemText(item) == "도착지"
+        }
+
+        val destinationByLabelPosition = destinationLabel?.let { label ->
+            val labelBounds = label.bounds
+            items.filter { item ->
+                val value = normalizedItemText(item)
+                val bounds = item.bounds
+                val sameRow = kotlin.math.abs(bounds.centerY() - labelBounds.centerY()) <=
+                    (labelBounds.height().coerceAtLeast(1) * 2)
+                val toRight = bounds.centerX() > labelBounds.centerX()
+                val plausibleLength = value.length >= 2
+                sameRow && toRight && plausibleLength && !isPopupMetaText(value)
+            }.maxByOrNull { normalizedItemText(it).length }
+                ?.let { normalizedItemText(it) }
+        }
+
         val locationCandidates = items.filter { item ->
             val centerX = item.bounds.centerX()
             val centerY = item.bounds.centerY()
-
             val inMiddleColumn =
                 centerX > cardBounds.left + cardBounds.width() * 0.20 &&
-                        centerX < cardBounds.left + cardBounds.width() * 0.85
-
+                    centerX < cardBounds.left + cardBounds.width() * 0.90
             val inUpperArea =
-                centerY < cardBounds.top + cardBounds.height() * 0.65
-
-            val text = item.text.trim()
-
-            val isOtherInformation =
-                text.isBlank() ||
-                        Regex("""^\d+(?:\.\d+)?\s?km$""").matches(text) ||
-                        Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""")
-                            .matches(text) ||
-                        text.contains("제휴") ||
-                        text.contains("경유") ||
-                        text.contains("추천가") ||
-                        text.contains("콜밭도착") ||
-                        text.contains("출발지") ||
-                        text.contains("도착지") ||
-                        text.contains("실제수익") ||
-                        text.contains("분") ||
-                        text.contains("현금") ||
-                        text.contains("카드") ||
-                        text.contains("확정")
-
-            inMiddleColumn && inUpperArea && !isOtherInformation
-        }.distinctBy { it.text.trim() }
+                centerY < cardBounds.top + cardBounds.height() * 0.70
+            val value = normalizedItemText(item)
+            inMiddleColumn && inUpperArea && value.length >= 2 &&
+                !isPopupMetaText(value)
+        }.distinctBy { normalizedItemText(it) }
 
         val popupDestination = items.firstNotNullOfOrNull { item ->
-            Regex("""도착\s*[:：]?\s*(.+)""").find(item.text.trim())
-                ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+            Regex("""도착\s*[:：]\s*(.+)""").find(normalizedItemText(item))
+                ?.groupValues?.get(1)?.trim()?.takeIf { it.length >= 2 }
         }
         val destination = popupDestination
-            ?: locationCandidates.maxByOrNull { it.text.length }
-                ?.text?.trim()?.replace('\u00A0', ' ')
+            ?: destinationByLabelPosition
+            ?: locationCandidates.maxByOrNull { normalizedItemText(it).length }
+                ?.let { normalizedItemText(it) }
                 .orEmpty()
 
         val origin = currentOrigin
