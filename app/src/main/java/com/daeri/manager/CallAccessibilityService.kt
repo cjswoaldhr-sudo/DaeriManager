@@ -1552,7 +1552,7 @@ class CallAccessibilityService : AccessibilityService() {
         val fare = info?.fare
 
         val popupDiagnosticMessage =
-            "팝업 후보=감지; parse=" + parseMessage +
+            "수집경로=자동수락; 팝업 후보=감지; parse=" + parseMessage +
                 "; popupBounds=" + popupBounds +
                 "; nodeCount=" + nodeCount +
                 "; 텍스트노드수=" + rawItems.size +
