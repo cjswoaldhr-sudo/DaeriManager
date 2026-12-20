@@ -1835,6 +1835,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // 자동화판정보고서에는 실제 콜 판정/처리 결과만 표시한다.
+    // 팝업 원본 트리, 감지 이벤트, X 버튼 탐색 등 기술 기록은 통합 진단로그에만 남긴다.
+    private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
+        item.optString("stage") in setOf(
+            "CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
+            "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
+            "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
+            "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED"
+        )
+
+    private fun automationReportDisplayDetail(item: JSONObject): String =
+        when (item.optString("stage")) {
+            "POPUP_PARSE_FAILED" -> "상단 팝업에서 콜 정보를 읽지 못해 자동 처리를 보류함."
+            "POPUP_PARSE_REJECTED" -> "목적지 정보가 정상적으로 인식되지 않아 자동 처리를 보류함."
+            else -> item.optString("detail")
+        }
+
     private fun exportTodayAutomationDiagnosticsToCsv(uri: Uri) {
         try {
             val raw = preferences.getString("automationReports", "[]") ?: "[]"
@@ -1862,7 +1879,8 @@ class MainActivity : AppCompatActivity() {
                 "POPUP_DETECTED" -> "상단 팝업 감지"
                 "POPUP_RAW_CAPTURE" -> "팝업 원본정보 수집"
                 "POPUP_PARSE_SUCCEEDED" -> "팝업 정보인식 성공"
-                "POPUP_PARSE_FAILED" -> "팝업 정보인식 실패"
+                                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
                 "POPUP_DECISION_DETAIL" -> "팝업 판정 상세"
                 "POPUP_CLOSE_NODE_CLICK_SENT" -> "팝업 X 노드 클릭 전송"
                 "POPUP_CLOSE_NODE_NOT_FOUND" -> "팝업 X 노드 미발견"
@@ -1874,7 +1892,9 @@ class MainActivity : AppCompatActivity() {
                 "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
                 "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
                 "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                "POPUP_SELECT_CLICK_FAILED" -> "팝업 선택 클릭 실패"
+                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
                 "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
                 "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
                 else -> stage.ifBlank { "기타 기록" }
@@ -1898,6 +1918,7 @@ class MainActivity : AppCompatActivity() {
                 val item = reports.optJSONObject(i) ?: continue
                 val timestamp = item.optLong("time", 0L)
                 if (timestamp < startOfToday || timestamp >= endOfToday) continue
+                if (!isUserFacingAutomationReport(item)) continue
 
                 val eventDate = java.util.Date(timestamp)
                 val date = dateFormat.format(eventDate)
@@ -1908,7 +1929,7 @@ class MainActivity : AppCompatActivity() {
                 val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
                 val fare = if (item.isNull("fare")) "" else item.optString("fare")
                 val decision = item.optString("decision")
-                val detail = item.optString("detail")
+                val detail = automationReportDisplayDetail(item)
 
                 lines.add(
                     listOf(date, time, strategy, stage, origin, destination, fare, decision, detail)
@@ -1960,7 +1981,7 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until reports.length()) {
             val item = reports.optJSONObject(i) ?: continue
             val time = item.optLong("time", 0L)
-            if (time >= startOfToday && time < endOfToday) {
+            if (time >= startOfToday && time < endOfToday && isUserFacingAutomationReport(item)) {
                 todayItems.add(item)
             }
         }
@@ -2001,6 +2022,8 @@ class MainActivity : AppCompatActivity() {
             "POPUP_ACCEPT_CLICKED" -> "상단 팝업 선택 클릭"
             "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
             "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
+            "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+            "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
             "CANDIDATE_SELECTED" -> "최종 후보 선정"
             "CANDIDATE_NOT_SELECTED" -> "다른 후보 우선 선택"
             else -> stage.ifBlank { "기타 기록" }
@@ -2017,7 +2040,7 @@ class MainActivity : AppCompatActivity() {
                 " · ${"%,d".format(item.optInt("fare"))}원"
             }
             val decision = item.optString("decision").trim()
-            val detail = item.optString("detail").trim()
+            val detail = automationReportDisplayDetail(item).trim()
 
             val stageColor = when (stage) {
                 "ACCEPT_CLICKED" -> 0xFF238653.toInt()
@@ -2226,7 +2249,9 @@ class MainActivity : AppCompatActivity() {
                 "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
                 "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
                 "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                "POPUP_SELECT_CLICK_FAILED" -> "팝업 선택 클릭 실패"
+                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
                 "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
                 "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
                 else -> stage.ifBlank { "판정 기록" }
@@ -2244,6 +2269,7 @@ class MainActivity : AppCompatActivity() {
 
             for (i in 0 until reports.length()) {
                 val item = reports.optJSONObject(i) ?: continue
+                if (!isUserFacingAutomationReport(item)) continue
                 val time = dateFormat.format(java.util.Date(item.optLong("time")))
                 val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
                 val stage = stageName(item.optString("stage"))
@@ -2251,7 +2277,7 @@ class MainActivity : AppCompatActivity() {
                 val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
                 val fare = if (item.isNull("fare")) "" else item.optString("fare")
                 val decision = item.optString("decision")
-                val detail = item.optString("detail")
+                val detail = automationReportDisplayDetail(item)
 
                 lines.add(
                     listOf(time, strategy, stage, origin, destination, fare, decision, detail)
@@ -2320,10 +2346,22 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
         }
 
-        val start = (reports.length() - 60).coerceAtLeast(0)
+        val visibleReports = (0 until reports.length()).mapNotNull { index ->
+            reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
+        }
+        if (visibleReports.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("자동화 판정 보고서")
+                .setMessage("아직 저장된 판정 기록이 없습니다. 자동화가 콜을 감지하면 여기에 기록됩니다.")
+                .setPositiveButton("확인", null)
+                .show()
+            return
+        }
+
+        val start = (visibleReports.size - 60).coerceAtLeast(0)
         var shownCount = 0
-        for (i in reports.length() - 1 downTo start) {
-            val item = reports.optJSONObject(i) ?: continue
+        for (i in visibleReports.size - 1 downTo start) {
+            val item = visibleReports[i]
             val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.KOREA)
                 .format(java.util.Date(item.optLong("time")))
             val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
@@ -2342,7 +2380,9 @@ class MainActivity : AppCompatActivity() {
                 "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
                 "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
                 "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                "POPUP_SELECT_CLICK_FAILED" -> "팝업 선택 클릭 실패"
+                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
                 "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
                 "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
                 else -> item.optString("stage").ifBlank { "판정 기록" }
@@ -2351,7 +2391,7 @@ class MainActivity : AppCompatActivity() {
             val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
-            val detail = item.optString("detail")
+            val detail = automationReportDisplayDetail(item)
             val values = mutableMapOf<String, String>()
             Regex("(?:^|[;,])\\s*([^=;,]+?)\\s*=\\s*([^;,]*)").findAll(detail).forEach { match ->
                 values[match.groupValues[1].trim()] = match.groupValues[2].trim()
