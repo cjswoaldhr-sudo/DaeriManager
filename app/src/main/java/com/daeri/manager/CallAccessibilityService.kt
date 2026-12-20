@@ -1268,9 +1268,18 @@ class CallAccessibilityService : AccessibilityService() {
             !info.decision.contains("현재 출발지 확인 중")
 
         if (shouldDismiss) {
-            if (fingerprint == lastPopupActionFingerprint) return true
-
+            // 동일 fingerprint로 이전에 처리된 팝업이어도 X 진단은 먼저 수집한다.
+            // 진단 함수 내부에서 팝업 bounds 기준으로 중복 로그만 제한한다.
             val dismissed = clickPopupClose(popupNode, bounds)
+
+            if (fingerprint == lastPopupActionFingerprint) {
+                Log.d(
+                    TAG_ACTION,
+                    "상단 팝업 동일 fingerprint: 자동 동작은 생략하고 X 진단 상태만 확인"
+                )
+                return true
+            }
+
             if (dismissed) {
                 lastPopupActionFingerprint = fingerprint
                 Log.w(TAG_ACTION, "상단 팝업 제외 판정: ${info.decision} → X 닫기 실행")
