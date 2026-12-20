@@ -2751,7 +2751,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                     put("enabled", destination.enabled.isChecked)
                     put(
                         "priority",
-                        destination.priority.text.toString().toIntOrNull() ?: 2
+                        if (destination.priority.text.toString() == "기본 그룹") 1 else 2
                     )
                 })
             }
