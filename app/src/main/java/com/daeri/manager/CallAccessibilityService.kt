@@ -1386,6 +1386,25 @@ class CallAccessibilityService : AccessibilityService() {
             captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
             return true
         }
+        // 상단 팝업 목적지가 한 글자 이하라면 정상 인식으로 간주하지 않는다.
+        // 잘못 추출한 목적지를 근거로 자동수락/닫기 동작이 실행되는 것을 차단한다.
+        if (info.destination.trim().length < 2) {
+            captureTopPopupDiagnostics(
+                popupNode,
+                null,
+                "목적지 추출값 비정상(1글자 이하): [${info.destination}] - 자동 동작 보류"
+            )
+            appendAutomationReport(
+                "POPUP_PARSE_REJECTED",
+                info.origin,
+                info.destination,
+                info.fare,
+                "목적지 추출값 비정상",
+                "목적지가 한 글자 이하로 추출되어 팝업 자동 동작을 보류함. 추출값=[${info.destination}]",
+                "POPUP_INVALID_DESTINATION"
+            )
+            return true
+        }
         captureTopPopupDiagnostics(popupNode, info, "팝업 정보 분석 성공")
         val fingerprint = createFingerprint(info)
         rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
