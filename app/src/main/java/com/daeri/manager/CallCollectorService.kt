@@ -397,6 +397,7 @@ class CallCollectorService : AccessibilityService() {
                                 val wm = getSystemService(
                                     WINDOW_SERVICE
                                 ) as WindowManager
+
                                 wm.updateViewLayout(view, params)
                             } catch (e: Exception) {
                                 Log.e(TAG, "수집 버튼 이동 실패", e)
@@ -796,7 +797,8 @@ class CallCollectorService : AccessibilityService() {
     }
 
     // ---------------------------------
-    // 콜 정보 저장    // ---------------------------------
+    // 콜 정보 저장
+    // ---------------------------------
 
     private fun collectCards(root: AccessibilityNodeInfo): DetailCandidate? {
         val cards = mutableListOf<AccessibilityNodeInfo>()
@@ -1195,7 +1197,8 @@ class CallCollectorService : AccessibilityService() {
                         } else {
                             handler.removeCallbacks(this)
                             handler.postDelayed(this, 900L)
-                        }                        return
+                        }
+                        return
                     }
 
                     CyclePhase.DETAIL_RETURN -> {
@@ -1595,3 +1598,52 @@ class CallCollectorService : AccessibilityService() {
 
                 val width = bounds.width()
                 val height = bounds.height()
+
+                if (height > width * 0.5 && width > 0 && height > 0) {
+                    val area = width.toLong() * height.toLong()
+
+                    if (area > bestArea) {
+                        bestArea = area
+                        bestNode = node
+                    }
+                }
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                scan(child)
+            }
+        }
+
+        scan(root)
+        return bestNode
+    }
+
+    // ---------------------------------
+    // 화면 내용 비교
+    // ---------------------------------
+
+    private fun getScreenFingerprint(
+        root: AccessibilityNodeInfo
+    ): String {
+        val texts = mutableListOf<String>()
+
+        fun scan(node: AccessibilityNodeInfo) {
+            node.text?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { texts.add(it) }
+
+            node.contentDescription?.toString()?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { texts.add(it) }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                scan(child)
+            }
+        }
+
+        scan(root)
+        return texts.joinToString("|")
+    }
+}
