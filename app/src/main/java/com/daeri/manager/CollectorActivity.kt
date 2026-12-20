@@ -459,53 +459,71 @@ class CollectorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logTitle = createText("상단 팝업 전용 진단 로그  ▾", 18f, colorText, true).apply {
-            setPadding(0, dp(8), 0, dp(8))
+        val logTitle = createText("상단 팝업 진단 로그  ▾", 12f, colorText, true).apply {
+            setPadding(0, dp(4), 0, dp(4))
             isClickable = true
             setOnClickListener {
                 logsExpanded = !logsExpanded
                 logContent.visibility = if (logsExpanded) View.VISIBLE else View.GONE
-                text = if (logsExpanded) "상단 팝업 전용 진단 로그  ▴" else "상단 팝업 전용 진단 로그  ▾"
+                text = if (logsExpanded) "상단 팝업 진단 로그  ▴" else "상단 팝업 진단 로그  ▾"
             }
         }
         logHeader.addView(
             logTitle,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
+
         val refreshLogsButton = createButton(
             "새로고침",
             Color.rgb(232, 241, 255),
             colorPrimary
         ).apply {
-            textSize = 11f
-            minHeight = dp(38)
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
         }
         logHeader.addView(refreshLogsButton)
         refreshLogsButton.setOnClickListener { refreshLogs() }
 
-        val exportPopupLogsButton = createButton(
-            "CSV 저장",
-            colorPrimary
-        ).apply {
-            textSize = 11f
-            minHeight = dp(38)
-        }
-        logHeader.addView(exportPopupLogsButton)
-        exportPopupLogsButton.setOnClickListener { exportPopupLogs() }
-
         val clearLogsButton = createButton(
-            "팝업 로그 비우기",
+            "로그 비우기",
             Color.rgb(240, 242, 245),
             colorSubText
         ).apply {
-            textSize = 11f
-            minHeight = dp(38)
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
         }
         logHeader.addView(clearLogsButton)
+        clearLogsButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("상단 팝업 진단 로그 비우기")
+                .setMessage("상단 팝업 진단 로그만 삭제할까요? 콜 데이터와 다른 진단 로그는 유지됩니다.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("비우기") { _, _ ->
+                    database.clearPopupLogs()
+                    refreshLogs()
+                }
+                .show()
+        }
+
+        val exportPopupLogsButton = createButton(
+            "CSV 내보내기",
+            colorPrimary
+        ).apply {
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
+        }
+        logHeader.addView(exportPopupLogsButton)
+        exportPopupLogsButton.setOnClickListener { exportPopupLogs() }
         logCard.addView(logHeader)
 
         val logDescription = createText(
-            "콜수집과 자동수락 양쪽에서 감지한 상단 팝업 원본 정보가 같은 로그에 저장됩니다.",
+            "자동수락과 콜수집 양쪽에서 기록한 상단 팝업 진단 로그입니다.",
             11f,
             colorSubText
         )
@@ -518,17 +536,6 @@ class CollectorActivity : Activity() {
         logContent.addView(logListContainer)
         logCard.addView(logContent)
 
-        clearLogsButton.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("진단 로그 비우기")
-                .setMessage("팝업 전용 진단 로그만 삭제할까요? 콜 데이터와 다른 진단 로그는 유지됩니다.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("비우기") { _, _ ->
-                    database.clearPopupLogs()
-                    refreshLogs()
-                }
-                .show()
-        }
         content.addView(
             logCard,
             LinearLayout.LayoutParams(
