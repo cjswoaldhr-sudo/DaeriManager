@@ -175,8 +175,14 @@ class CallAccessibilityService : AccessibilityService() {
 
     private fun rememberCallDetection(fingerprint: String, detectedAtElapsedMs: Long) {
         if (fingerprint.isBlank()) return
+        val expiredBefore = detectedAtElapsedMs - trackingDuration
+        callFirstDetectedAt.entries.removeAll { it.value < expiredBefore }
         if (callFirstDetectedAt.size >= 500) callFirstDetectedAt.clear()
-        callFirstDetectedAt.putIfAbsent(fingerprint, detectedAtElapsedMs)
+
+        val previous = callFirstDetectedAt[fingerprint]
+        if (previous == null || detectedAtElapsedMs - previous > trackingDuration) {
+            callFirstDetectedAt[fingerprint] = detectedAtElapsedMs
+        }
     }
 
     private fun callElapsedSinceDetection(): Long? {
