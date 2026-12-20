@@ -925,7 +925,6 @@ class CallCollectorService : AccessibilityService() {
                     )
                 }
             } else {
-                collectorLog("INFO", "우선순위", "제휴콜 상세 진입 생략: $origin → $destination")
             }
         }
 
@@ -1459,7 +1458,6 @@ class CallCollectorService : AccessibilityService() {
 
         Log.d(TAG, "자동 콜 수집 순환 시작")
         attemptedDetailKeys.clear()
-        collectorLog("INFO", "순환", "자동 콜 수집 순환 시작")
 
         showTouchBlockerOverlay()
         startRefresh()
@@ -1490,7 +1488,6 @@ class CallCollectorService : AccessibilityService() {
 
         Log.d(TAG, "위로 복귀 시작")
         attemptedDetailKeys.clear()
-        collectorLog("INFO", "순환", "현재 목록 구간 상세 수집 시도 완료. 다음 순환에서 재시도 가능")
 
         handler.post(cycleRunnable)
     }
@@ -1506,8 +1503,6 @@ class CallCollectorService : AccessibilityService() {
 
         hideTouchBlockerOverlay()
 
-        Log.d(TAG, "자동 콜 수집 순환 중지")
-        collectorLog("INFO", "순환", "자동 콜 수집 순환 중지")
         currentDetailCandidate = null
         updateCollectorOverlay()
     }
