@@ -876,6 +876,37 @@ class CollectorActivity : Activity() {
 
                     callCard.addView(routeText)
 
+                    val detailError = database.getDetailError(
+                        call.origin,
+                        call.destination,
+                        call.isAffiliate,
+                        call.hasWaypoint
+                    )
+                    val detailStatusText = when {
+                        call.isAffiliate -> "상세주소 수집: 제휴 콜(수집 대상 제외)"
+                        call.detailStatus == 1 && call.detailDestination.isNotBlank() ->
+                            "상세주소 수집: 성공"
+                        call.detailStatus == 2 ->
+                            "상세주소 수집: 실패" +
+                                    if (detailError.isNotBlank()) " / $detailError" else ""
+                        detailError.isNotBlank() ->
+                            "상세주소 수집: 진행 중 또는 미완료 / $detailError"
+                        else -> "상세주소 수집: 미시도"
+                    }
+                    val detailStatusColor = when {
+                        call.detailStatus == 1 && call.detailDestination.isNotBlank() ->
+                            Color.rgb(35, 135, 85)
+                        call.detailStatus == 2 -> Color.rgb(190, 75, 55)
+                        else -> colorSubText
+                    }
+                    val detailStatusView = createText(
+                        detailStatusText,
+                        11f,
+                        detailStatusColor,
+                        call.detailStatus == 1
+                    )
+                    callCard.addView(detailStatusView)
+
                     if (call.detailDestination.isNotBlank()) {
                         val detailDestinationText = createText(
                             "상세 도착지: ${call.detailDestination}",
@@ -886,13 +917,6 @@ class CollectorActivity : Activity() {
                             setPadding(0, 0, 0, dp(6))
                         }
                         callCard.addView(detailDestinationText)
-                    } else if (!call.isAffiliate && call.detailStatus == 2) {
-                        val detailError = createText(
-                            "상세 주소 수집 실패: ${database.getDetailError(call.origin, call.destination, call.isAffiliate, call.hasWaypoint)}",
-                            11f,
-                            Color.rgb(190, 75, 55)
-                        )
-                        callCard.addView(detailError)
                     }
 
                     val fareText = createText(
@@ -1037,13 +1061,29 @@ class CollectorActivity : Activity() {
                     ?.use { writer ->
 
                         writer.write("\uFEFF")
-                        writer.write("시간,출발지,도착지,금액,거리,제휴,경유\n")
+                        writer.write("시간,출발지,일반 도착지,상세 도착지,상세주소 수집상태,상세주소 수집오류,금액,거리,제휴,경유\n")
 
                         calls.forEach { call ->
+                            val detailError = database.getDetailError(
+                                call.origin,
+                                call.destination,
+                                call.isAffiliate,
+                                call.hasWaypoint
+                            )
+                            val detailStatus = when {
+                                call.isAffiliate -> "제휴 콜(수집 대상 제외)"
+                                call.detailStatus == 1 && call.detailDestination.isNotBlank() -> "성공"
+                                call.detailStatus == 2 -> "실패"
+                                detailError.isNotBlank() -> "진행 중 또는 미완료"
+                                else -> "미시도"
+                            }
                             val row = listOf(
                                 timeFormat.format(Date(call.callTime)),
                                 call.origin,
                                 call.destination,
+                                call.detailDestination,
+                                detailStatus,
+                                detailError,
                                 call.fare.toString(),
                                 call.distance,
                                 if (call.isAffiliate) "예" else "아니오",
