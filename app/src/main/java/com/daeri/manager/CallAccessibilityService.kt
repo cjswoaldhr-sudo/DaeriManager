@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -400,27 +401,32 @@ class CallAccessibilityService : AccessibilityService() {
 
         if (
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_FOCUSED &&
+            event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED &&
+            (Build.VERSION.SDK_INT < 28 ||
+                event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)
         ) return
 
-        // 자동수락이 켜져 있을 때마다 공용 진단기로 이벤트/활성창/전체 접근성창을 같은 기준으로 수집한다.
+        // 상단 팝업 원본 진단은 자동수락 ON/OFF와 무관하게 항상 수집한다.
+        // 팝업 내용이 접근성 트리에 없더라도 이벤트/창/노드 구조 자체를 남긴다.
         val diagnosticRoot = rootInActiveWindow
-        if (automationEnabled) {
-            try {
-                val diagnostic = PopupAccessibilityDiagnostics.capture(
-                    this, event, diagnosticRoot, "자동수락"
-                )
-                if (!diagnostic.isNullOrBlank()) {
-                    popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
-                }
-            } catch (e: Exception) {
-                Log.e(TAG_RESULT, "자동수락 공용 팝업 진단 실패: ${e.message}", e)
-                try {
-                    popupDiagnosticsDatabase.addCollectorLog(
-                        "ERROR", "팝업진단", "수집경로=자동수락; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
-                    )
-                } catch (_: Exception) {}
+        try {
+            val diagnostic = PopupAccessibilityDiagnostics.capture(
+                this, event, diagnosticRoot, "상시-상단팝업원본"
+            )
+            if (!diagnostic.isNullOrBlank()) {
+                popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
             }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "상시 상단 팝업 원본 진단 실패: ${e.message}", e)
+            try {
+                popupDiagnosticsDatabase.addCollectorLog(
+                    "ERROR", "팝업진단", "수집경로=상시-상단팝업원본; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                )
+            } catch (_: Exception) {}
         }
         val root = diagnosticRoot ?: return
 
