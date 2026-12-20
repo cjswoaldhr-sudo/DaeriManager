@@ -149,7 +149,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastPopupActionFingerprint = ""
     private var popupActionInProgress = false
     private var popupActionSince = 0L
-    private var lastPopupCloseDiagnosticKey = ""
+    private var popupCloseGestureInProgress = false
 
     private fun resetScanState(reason: String) {
         if (scanPhase != null || scanCandidates.isNotEmpty()) {
@@ -294,6 +294,7 @@ class CallAccessibilityService : AccessibilityService() {
         lastPopupFingerprint = ""
         lastPopupActionFingerprint = ""
         popupActionInProgress = false
+        popupCloseGestureInProgress = false
 
         createStopOverlay()
         updateStopOverlay()
@@ -1235,8 +1236,7 @@ class CallAccessibilityService : AccessibilityService() {
     ): Boolean {
         val popupNode = findTopPopupNode(root) ?: run {
             lastPopupFingerprint = ""
-            lastPopupCloseDiagnosticKey = ""
-            lastPopupActionFingerprint = ""
+                lastPopupActionFingerprint = ""
             popupActionInProgress = false
             return false
         }
@@ -1251,7 +1251,6 @@ class CallAccessibilityService : AccessibilityService() {
         if (bounds.isEmpty || bounds.top > rootBounds.top + rootBounds.height() * 0.55f) return false
 
         if (fingerprint != lastPopupFingerprint) {
-            lastPopupCloseDiagnosticKey = ""
             lastPopupFingerprint = fingerprint
             // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
             popupActionInProgress = false
@@ -1268,34 +1267,17 @@ class CallAccessibilityService : AccessibilityService() {
             !info.decision.contains("현재 출발지 확인 중")
 
         if (shouldDismiss) {
-            // 동일 fingerprint로 이전에 처리된 팝업이어도 X 진단은 먼저 수집한다.
-            // 진단 함수 내부에서 팝업 bounds 기준으로 중복 로그만 제한한다.
-            val dismissed = clickPopupClose(popupNode, bounds)
-
-            if (fingerprint == lastPopupActionFingerprint) {
-                Log.d(
-                    TAG_ACTION,
-                    "상단 팝업 동일 fingerprint: 자동 동작은 생략하고 X 진단 상태만 확인"
-                )
+            // 동일 팝업에는 터치를 반복하지 않는다. 실제 닫힘은 터치 후 화면에서 확인한다.
+            if (fingerprint == lastPopupActionFingerprint || popupCloseGestureInProgress) {
                 return true
             }
 
-            if (dismissed) {
+            val dispatched = clickPopupClose(popupNode, bounds, info, fingerprint)
+            if (dispatched) {
                 lastPopupActionFingerprint = fingerprint
-                Log.w(TAG_ACTION, "상단 팝업 제외 판정: ${info.decision} → X 닫기 실행")
-                appendAutomationReport(
-                    "POPUP_DISMISSED", info.origin, info.destination, info.fare,
-                    info.decision, "조건 불일치 팝업 X 닫기 성공", fingerprint
-                )
                 popupActionInProgress = true
                 popupActionSince = System.currentTimeMillis()
-                return true
             }
-
-            Log.w(
-                TAG_ACTION,
-                "제외 팝업 X 영역 진단 로그 수집 중. 안전 확인 전까지 클릭 보류"
-            )
             // 팝업이 화면을 가린 상태에서 아래 콜을 잘못 누르지 않도록 이번 주기는 보류한다.
             return true
         }
@@ -1369,78 +1351,86 @@ class CallAccessibilityService : AccessibilityService() {
      * 진단 단계에서는 ACTION_CLICK이나 부모 클릭, 좌표 터치를 실행하지 않는다.
      * 로그로 실제 X 후보의 bounds와 부모 bounds를 확인한 뒤 안전한 터치 방식을 결정한다.
      */
-    private fun clickPopupClose(popup: AccessibilityNodeInfo, popupBounds: Rect): Boolean {
-        val diagnosticKey = popupBounds.toShortString()
-        if (diagnosticKey == lastPopupCloseDiagnosticKey) return false
-        lastPopupCloseDiagnosticKey = diagnosticKey
-
-        val lines = mutableListOf<String>()
-        var matchedCount = 0
-
-        fun describeNode(node: AccessibilityNodeInfo, label: String): String {
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            val text = node.text?.toString().orEmpty().replace("\n", " ").take(50)
-            val desc = node.contentDescription?.toString().orEmpty().replace("\n", " ").take(50)
-            val actions = node.actionList.joinToString(",") { it.id.toString() }
-            return "$label class=${node.className}, id=${node.viewIdResourceName}, " +
-                "text=[$text], desc=[$desc], bounds=$bounds, " +
-                "clickable=${node.isClickable}, enabled=${node.isEnabled}, actions=[$actions]"
+    /**
+     * 스크린샷에서 확인한 팝업 우측 상단 X 위치를 팝업 bounds 비율로 계산해 직접 터치한다.
+     * 팝업 전체나 부모 노드는 클릭하지 않으며, 터치 후 동일 팝업이 사라졌는지 확인한 경우에만 성공 처리한다.
+     */
+    private fun clickPopupClose(
+        popup: AccessibilityNodeInfo,
+        popupBounds: Rect,
+        info: CallInfo,
+        fingerprint: String
+    ): Boolean {
+        if (popupBounds.isEmpty || popupBounds.width() < 100 || popupBounds.height() < 80) {
+            Log.w(TAG_ACTION, "팝업 X 터치 보류: 팝업 영역이 비정상적임: $popupBounds")
+            return false
         }
 
-        fun walk(node: AccessibilityNodeInfo, depth: Int) {
-            val text = node.text?.toString().orEmpty().trim()
-            val desc = node.contentDescription?.toString().orEmpty().trim()
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
+        // 제공된 실제 화면에서 X 중심은 팝업 오른쪽 끝에서 약 5.1%, 위쪽에서 약 11.4% 지점.
+        val x = (popupBounds.right - popupBounds.width() * 0.051f)
+            .toInt().coerceIn(popupBounds.left + 8, popupBounds.right - 8)
+        val y = (popupBounds.top + popupBounds.height() * 0.114f)
+            .toInt().coerceIn(popupBounds.top + 8, popupBounds.bottom - 8)
 
-            val isCloseLabel =
-                text.equals("X", true) ||
-                text == "×" ||
-                text.contains("닫기") ||
-                desc.equals("X", true) ||
-                desc == "×" ||
-                desc.contains("닫기") ||
-                desc.contains("close", true)
+        val path = Path().apply {
+            moveTo(x.toFloat(), y.toFloat())
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
+            .build()
 
-            val isSmallTopRight =
-                !bounds.isEmpty &&
-                bounds.width() in 1..(popupBounds.width() / 3).coerceAtLeast(1) &&
-                bounds.height() in 1..(popupBounds.height() / 2).coerceAtLeast(1) &&
-                bounds.centerX() > popupBounds.left + popupBounds.width() * 0.72f &&
-                bounds.centerY() < popupBounds.top + popupBounds.height() * 0.38f
+        popupCloseGestureInProgress = true
+        Log.w(TAG_ACTION, "제외 팝업 X 좌표 터치 전송: x=$x, y=$y, popup=$popupBounds")
 
-            if (isCloseLabel || (isSmallTopRight && node.isClickable)) {
-                matchedCount++
-                lines.add(describeNode(node, "후보#$matchedCount"))
-                var ancestor = node.parent
-                var ancestorDepth = 1
-                while (ancestor != null && ancestorDepth <= 3) {
-                    lines.add(describeNode(ancestor, "  상위#$ancestorDepth"))
-                    ancestor = ancestor.parent
-                    ancestorDepth++
+        val dispatched = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    popupCloseGestureInProgress = false
+                    handler.postDelayed({
+                        val currentRoot = rootInActiveWindow
+                        if (currentRoot == null ||
+                            currentRoot.packageName?.toString() != TARGET_PACKAGE
+                        ) {
+                            Log.w(TAG_ACTION, "팝업 X 터치 후 확인 보류: 콜 화면을 확인할 수 없음")
+                            popupActionInProgress = false
+                            return@postDelayed
+                        }
+
+                        val currentPopup = findTopPopupNode(currentRoot)
+                        val currentInfo = currentPopup?.let { analyzeCall(it) }
+                        val samePopupStillVisible =
+                            currentInfo != null && createFingerprint(currentInfo) == fingerprint
+
+                        if (!samePopupStillVisible) {
+                            Log.w(TAG_ACTION, "제외 팝업 X 닫힘 확인: ${info.origin} → ${info.destination}")
+                            appendAutomationReport(
+                                "POPUP_DISMISSED", info.origin, info.destination, info.fare,
+                                info.decision, "X 좌표 터치 후 기존 팝업이 화면에서 사라진 것을 확인", fingerprint
+                            )
+                        } else {
+                            Log.w(TAG_ACTION, "팝업 X 터치 후에도 동일 팝업이 남아 있음. 성공 보고 생략")
+                        }
+                        popupActionInProgress = false
+                    }, 350L)
                 }
-            }
 
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
-                walk(child, depth + 1)
-            }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    popupCloseGestureInProgress = false
+                    popupActionInProgress = false
+                    Log.w(TAG_ACTION, "팝업 X 좌표 터치 취소: 성공 보고 생략")
+                }
+            },
+            handler
+        )
+
+        if (!dispatched) {
+            popupCloseGestureInProgress = false
+            popupActionInProgress = false
+            Log.e(TAG_ACTION, "팝업 X 좌표 터치 전달 실패")
+            return false
         }
-
-        lines.add("팝업 bounds=$popupBounds")
-        walk(popup, 0)
-
-        if (matchedCount == 0) {
-            lines.add("X 텍스트/설명 또는 우측 상단 소형 노드 후보를 찾지 못함")
-        }
-
-        Log.w(TAG_ACTION, "========== 팝업 X 영역 진단 시작 ==========\n" +
-            lines.joinToString("\n") +
-            "\n진단 전용: 이번 단계에서는 클릭/좌표 터치를 실행하지 않음" +
-            "\n========== 팝업 X 영역 진단 종료 ==========")
-
-        return false
+        return true
     }
 
     // --------------------------------------------------
@@ -2919,6 +2909,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingAutoAccept = false
         pendingSince = 0L
         popupActionInProgress = false
+        popupCloseGestureInProgress = false
 
         resetScanState("접근성 서비스 중단")
         flushReports()
