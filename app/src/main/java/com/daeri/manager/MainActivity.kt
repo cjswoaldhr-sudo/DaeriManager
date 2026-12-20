@@ -1303,7 +1303,7 @@ class MainActivity : AppCompatActivity() {
         list.removeAllViews()
         if (logs.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = "아직 팝업 진단 기록이 없습니다. 콜 수집기를 실행한 상태에서 상단 팝업을 기다려주세요."
+                text = "아직 팝업 진단 기록이 없습니다. 콜수집 또는 자동수락을 실행한 상태에서 상단 팝업을 기다려주세요."
                 textSize = 12f
                 setTextColor(0xFF8491A3.toInt())
                 setPadding(0, dp(12), 0, dp(12))
