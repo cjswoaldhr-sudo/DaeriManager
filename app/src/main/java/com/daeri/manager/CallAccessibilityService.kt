@@ -1515,7 +1515,7 @@ class CallAccessibilityService : AccessibilityService() {
                 val centerY = bounds.centerY()
                 val relativeX = (centerX - popupBounds.left).toFloat() / popupBounds.width().coerceAtLeast(1)
                 val relativeY = (centerY - popupBounds.top).toFloat() / popupBounds.height().coerceAtLeast(1)
-                val maxSide = dp(96)
+                val maxSide = 160
                 val smallEnough = bounds.width() in 1..maxSide && bounds.height() in 1..maxSide
                 val inCloseArea = relativeX >= 0.76f && relativeY <= 0.42f
                 val label = listOf(
@@ -1525,7 +1525,7 @@ class CallAccessibilityService : AccessibilityService() {
                 ).joinToString(" ").lowercase()
                 val closeLabel = label.contains("닫기") || label.contains("close") ||
                     label == "x" || label.contains("close_button")
-                if (smallEnough && inCloseArea && (node.isClickable || closeLabel)) {
+                if (smallEnough && inCloseArea && (node.isClickable || closeLabel || node.childCount == 0)) {
                     val area = bounds.width() * bounds.height()
                     val score = area + if (node.isClickable) 0 else 100000
                     if (score < bestScore) {
@@ -1601,6 +1601,7 @@ class CallAccessibilityService : AccessibilityService() {
                 info.decision, "X 접근성 노드 ACTION_CLICK 전송 성공, bounds=$closeBounds",
                 fingerprint
             )
+            popupCloseGestureInProgress = false
             verifyPopupCloseAfterAction(info, fingerprint, "X 접근성 노드 클릭")
             return true
         }
