@@ -2666,12 +2666,17 @@ class CallAccessibilityService : AccessibilityService() {
             val specificMatches = rules.mapNotNull { rule ->
                 if (rule.destination.isBlank()) return@mapNotNull null
 
-                val matchedKeywordLength = destinationKeywords(rule.destination)
+                val matchedKeyword = destinationKeywords(rule.destination)
                     .filter { keyword -> normalizedDestination.contains(keyword) }
-                    .maxOfOrNull { it.length }
+                    .maxByOrNull { keyword ->
+                        normalizedDestination.lastIndexOf(keyword) + keyword.length
+                    }
                     ?: return@mapNotNull null
 
-                rule to matchedKeywordLength
+                val matchedKeywordEnd =
+                    normalizedDestination.lastIndexOf(matchedKeyword) + matchedKeyword.length
+
+                Triple(rule, matchedKeywordEnd, matchedKeyword.length)
             }
 
             // 2번 개별 규칙이 여러 줄 동시에 맞으면 임의로 금액을 고르지 않는다.
@@ -2693,8 +2698,12 @@ class CallAccessibilityService : AccessibilityService() {
             // 1번 기본 규칙끼리 겹치면 주소에서 더 구체적인 키워드를 적용한다.
             val basicMatches = specificMatches.filter { it.first.priority == 1 }
             if (basicMatches.isNotEmpty()) {
-                val longestLength = basicMatches.maxOf { it.second }
-                val mostSpecific = basicMatches.filter { it.second == longestLength }
+                // 주소는 보통 넓은 지역에서 세부 지역 순서로 적히므로,
+                // 가장 뒤에서 끝나는 키워드를 더 구체적인 기본 규칙으로 본다.
+                val latestMatchEnd = basicMatches.maxOf { it.second }
+                val latestMatches = basicMatches.filter { it.second == latestMatchEnd }
+                val longestKeyword = latestMatches.maxOf { it.third }
+                val mostSpecific = latestMatches.filter { it.third == longestKeyword }
 
                 if (mostSpecific.size > 1) {
                     val names = mostSpecific.joinToString(", ") { it.first.destination }
