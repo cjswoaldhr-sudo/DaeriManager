@@ -1243,29 +1243,15 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("통합 진단 로그 비우기")
-                    .setMessage("오늘 자동화 진단 기록과 상단 팝업 원본/파싱 기록을 모두 삭제할까요? 콜 수집 데이터와 설정은 유지됩니다.")
+                    .setMessage("자동화 진단 기록 전체와 상단 팝업 원본/파싱 기록 전체를 삭제할까요? 콜 수집 데이터와 설정은 유지됩니다.")
                     .setPositiveButton("삭제") { _, _ ->
                         try {
-                            val raw = preferences.getString("automationReports", "[]") ?: "[]"
-                            val reports = JSONArray(raw)
-                            val calendar = java.util.Calendar.getInstance().apply {
-                                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                                set(java.util.Calendar.MINUTE, 0)
-                                set(java.util.Calendar.SECOND, 0)
-                                set(java.util.Calendar.MILLISECOND, 0)
-                            }
-                            val start = calendar.timeInMillis
-                            val end = start + 24L * 60L * 60L * 1000L
-                            val kept = JSONArray()
-                            for (i in 0 until reports.length()) {
-                                val item = reports.optJSONObject(i) ?: continue
-                                val time = item.optLong("time", 0L)
-                                if (time < start || time >= end) kept.put(item)
-                            }
-                            preferences.edit().putString("automationReports", kept.toString()).apply()
+                            // 통합 진단로그의 자동화 기록과 팝업 접근성 기록을 모두 삭제한다.
+                            // 콜 수집 데이터(calls)와 앱 설정은 유지한다.
+                            preferences.edit().putString("automationReports", "[]").apply()
                             collectorDatabase.clearPopupLogs()
                             refreshUnifiedDiagnostics()
-                            Toast.makeText(this@MainActivity, "통합 진단 로그를 비웠습니다.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@MainActivity, "통합 진단 로그 전체를 비웠습니다.", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
                             Toast.makeText(this@MainActivity, "로그 삭제 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
                         }
