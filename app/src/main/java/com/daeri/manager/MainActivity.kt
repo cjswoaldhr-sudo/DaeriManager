@@ -1973,8 +1973,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         val acceptedCount = todayItems.count {
-            it.optString("stage") == "ACCEPT_CLICKED" ||
-                it.optString("stage") == "POPUP_ACCEPT_CLICKED"
+            it.optString("stage") == "ACCEPT_CLICKED"
+        }
+        val popupSelectedCount = todayItems.count {
+            it.optString("stage") == "POPUP_ACCEPT_CLICKED"
         }
         val timingCount = todayItems.count {
             it.optString("stage") == "CALL_TIMING"
@@ -1988,7 +1990,7 @@ class MainActivity : AppCompatActivity() {
 
         summaryView.text =
             "오늘 기록 ${todayItems.size}건  ·  처리시간 ${timingCount}건  ·  " +
-            "수락 처리 ${acceptedCount}건  ·  처리 실패/정보 인식 실패 ${failureCount}건"
+            "수락 완료 ${acceptedCount}건  ·  상단 콜 선택 ${popupSelectedCount}건  ·  처리 실패/정보 인식 실패 ${failureCount}건"
 
         listView.removeAllViews()
         if (todayItems.isEmpty()) {
@@ -2022,8 +2024,9 @@ class MainActivity : AppCompatActivity() {
             val detail = automationReportDisplayDetail(item).trim()
 
             val stageColor = when (stage) {
-                "ACCEPT_CLICKED" -> 0xFF238653.toInt()
-                "DETAIL_ENTER_FAILED", "DETAIL_TIMEOUT" -> 0xFFD04444.toInt()
+                "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED" -> 0xFF238653.toInt()
+                "DETAIL_ENTER_FAILED", "DETAIL_TIMEOUT", "POPUP_SELECT_CLICK_FAILED",
+                "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED", "PARSE_INCOMPLETE" -> 0xFFD04444.toInt()
                 "CALL_TIMING" -> 0xFF246BCE.toInt()
                 else -> 0xFF526176.toInt()
             }
