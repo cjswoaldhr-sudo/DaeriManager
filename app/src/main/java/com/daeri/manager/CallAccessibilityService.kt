@@ -2101,11 +2101,17 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleNextTick() {
-        // 설정 화면에서 사용자가 지정한 간격을 그대로 사용
-        val intervalSeconds = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-            .getString("intervalSeconds", "0.5")
-            ?.toDoubleOrNull()
-            ?.coerceIn(0.1, 10.0) ?: 0.5
+        // 즉시처리 모드는 빠른 콜 선점을 위해 300ms로 고정한다.
+        // 상세확인 모드는 사용자가 설정한 탐색 간격을 그대로 사용한다.
+        val delayMs = if (isInstantStrategy()) {
+            300L
+        } else {
+            val intervalSeconds = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getString("intervalSeconds", "0.5")
+                ?.toDoubleOrNull()
+                ?.coerceIn(0.1, 10.0) ?: 0.5
+            (intervalSeconds * 1000).toLong()
+        }
 
         handler.removeCallbacks(automationRunnable)
 
@@ -2116,10 +2122,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         automationScheduled = true
 
-        handler.postDelayed(
-            automationRunnable,
-            (intervalSeconds * 1000).toLong()
-        )
+        handler.postDelayed(automationRunnable, delayMs)
     }
 
     // --------------------------------------------------
