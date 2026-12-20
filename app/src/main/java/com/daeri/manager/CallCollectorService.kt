@@ -1003,9 +1003,28 @@ class CallCollectorService : AccessibilityService() {
             return ""
         }
 
-        val arrivalLabel = items
-            .filter { it.text.trim() == "도착" || it.text.trim().startsWith("도착 ") }
-            .minByOrNull { it.bounds.centerY() }
+        val arrivalLabels = items.filter {
+            it.text.trim() == "도착" || it.text.trim().startsWith("도착 ")
+        }
+        val arrivalLabel = arrivalLabels.maxByOrNull { label ->
+            items.count { item ->
+                val value = item.text.trim()
+                val verticalDistance = item.bounds.centerY() - label.bounds.centerY()
+                val hasAddressLine = value.lines().any { line ->
+                    val trimmed = line.trim()
+                    trimmed.isNotBlank() &&
+                            trimmed != "도착" &&
+                            !trimmed.contains("운행") &&
+                            !trimmed.matches(Regex("약?\\s*\\d+분.*")) &&
+                            !trimmed.contains("실제") &&
+                            !trimmed.contains("수익")
+                }
+                item !== label &&
+                        verticalDistance in -25..180 &&
+                        item.bounds.centerX() >= label.bounds.left &&
+                        hasAddressLine
+            }
+        }
 
         if (arrivalLabel == null) {
             collectorLog(
