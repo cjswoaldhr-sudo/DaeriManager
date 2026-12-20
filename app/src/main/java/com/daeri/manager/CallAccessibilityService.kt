@@ -2411,7 +2411,7 @@ class CallAccessibilityService : AccessibilityService() {
     private val reportRepeatWindowMs = 10 * 60 * 1000L
     private val reportActionDedupMs = 5000L
     private val reportFlushDelayMs = 2000L
-    private val reportMaxCount = 500
+    private val reportMaxCount = 2000
 
     private fun loadReportBuffer(): MutableList<JSONObject> {
         reportBuffer?.let { return it }
