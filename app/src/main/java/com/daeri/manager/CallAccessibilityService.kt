@@ -1235,6 +1235,7 @@ class CallAccessibilityService : AccessibilityService() {
     ): Boolean {
         val popupNode = findTopPopupNode(root) ?: run {
             lastPopupFingerprint = ""
+            lastPopupCloseDiagnosticKey = ""
             lastPopupActionFingerprint = ""
             popupActionInProgress = false
             return false
@@ -1250,6 +1251,7 @@ class CallAccessibilityService : AccessibilityService() {
         if (bounds.isEmpty || bounds.top > rootBounds.top + rootBounds.height() * 0.55f) return false
 
         if (fingerprint != lastPopupFingerprint) {
+            lastPopupCloseDiagnosticKey = ""
             lastPopupFingerprint = fingerprint
             // 이전 팝업의 닫기 대기 상태가 새 팝업의 판단을 막지 않도록 초기화한다.
             popupActionInProgress = false
