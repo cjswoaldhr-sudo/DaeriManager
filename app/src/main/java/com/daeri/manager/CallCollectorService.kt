@@ -79,6 +79,7 @@ class CallCollectorService : AccessibilityService() {
     )
 
     private var currentDetailCandidate: DetailCandidate? = null
+    private var detailReturnWaitCount = 0
     private val attemptedDetailKeys = mutableSetOf<String>()
 
     private fun collectorLog(level: String, stage: String, message: String) {
@@ -805,7 +806,7 @@ class CallCollectorService : AccessibilityService() {
         val detailCandidates = mutableListOf<DetailCandidate>()
 
         for (card in cards) {
-            if (!isCollectEnabled || isCyclePaused) return
+            if (!isCollectEnabled || isCyclePaused) return null
 
             val items = mutableListOf<TextItem>()
             collectTextItems(card, items)
@@ -1123,6 +1124,7 @@ class CallCollectorService : AccessibilityService() {
 
                         currentDetailCandidate = null
                         phase = CyclePhase.DETAIL_RETURN
+                        detailReturnWaitCount = 0
                         val backed = performGlobalAction(GLOBAL_ACTION_BACK)
                         if (!backed) {
                             collectorLog("ERROR", "화면복귀", "상세 화면에서 뒤로가기 실행 실패")
@@ -1136,9 +1138,25 @@ class CallCollectorService : AccessibilityService() {
                     }
 
                     CyclePhase.DETAIL_RETURN -> {
-                        if (root.packageName?.toString() != TARGET_PACKAGE) {
-                            collectorLog("WARN", "화면복귀", "카카오 목록 화면 복귀 확인 대기")
-                            handler.postDelayed(this, RETRY_INTERVAL)
+                        val visibleCards = mutableListOf<AccessibilityNodeInfo>()
+                        findCards(root, visibleCards)
+                        if (visibleCards.isEmpty()) {
+                            detailReturnWaitCount++
+                            if (detailReturnWaitCount >= 10) {
+                                collectorLog(
+                                    "ERROR",
+                                    "화면복귀",
+                                    "뒤로가기 후에도 콜 목록을 확인하지 못함. 수집을 안전하게 일시 중지함"
+                                )
+                                stopCycle()
+                                return
+                            }
+                            collectorLog(
+                                "WARN",
+                                "화면복귀",
+                                "콜 목록 복귀 대기 중 ($detailReturnWaitCount/10)"
+                            )
+                            handler.postDelayed(this, 500L)
                             return
                         }
                         collectorLog("INFO", "화면복귀", "콜 목록 복귀 확인")
