@@ -81,7 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportTodayDiagnosticsCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportPopupDiagnosticsCsvLauncher: ActivityResultLauncher<String>
-    private lateinit var importSettingsLauncher
+    private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
 
     private data class DestinationViews(
         val row: LinearLayout,
