@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var waypointMinPriceInput: EditText
     private lateinit var groupsContainer: LinearLayout
 
+    // 오늘 자동수락 진단 로그 영역
+    private var todayDiagnosticsSummary: TextView? = null
+    private var todayDiagnosticsList: LinearLayout? = null
+    private var todayDiagnosticsExpanded = false
+
     private lateinit var exportSettingsLauncher: ActivityResultLauncher<String>
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
@@ -909,6 +914,7 @@ class MainActivity : AppCompatActivity() {
                 parent.addView(reportsButton, index + 1, ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
                 ))
+                addTodayAutomationDiagnosticsSection(parent, index + 2)
             }
         }
 
@@ -1086,6 +1092,255 @@ class MainActivity : AppCompatActivity() {
                 this, "자동화가 시작됩니다. 대리 앱으로 이동하세요.",
                 Toast.LENGTH_LONG
             ).show()
+        }
+    }
+
+    // --------------------------------------------------
+    // 오늘 자동수락 진단 로그
+    // --------------------------------------------------
+
+    private fun addTodayAutomationDiagnosticsSection(
+        parent: ViewGroup,
+        insertIndex: Int
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFF7F9FC.toInt())
+                setStroke(dp(1), 0xFFE0E6EF.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val title = TextView(this).apply {
+            text = "오늘 자동수락 진단 로그  ▾"
+            textSize = 14f
+            setTextColor(0xFF26374A.toInt())
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(7), 0, dp(7))
+        }
+
+        header.addView(title, LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+        ))
+
+        val refreshButton = Button(this).apply {
+            text = "새로고침"
+            textSize = 11f
+            minHeight = dp(36)
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { refreshTodayAutomationDiagnostics() }
+        }
+        header.addView(refreshButton)
+        card.addView(header)
+
+        val summary = TextView(this).apply {
+            text = "오늘 기록을 불러오는 중..."
+            textSize = 11f
+            setTextColor(0xFF68778C.toInt())
+            setPadding(0, dp(3), 0, dp(8))
+        }
+        todayDiagnosticsSummary = summary
+        card.addView(summary)
+
+        val diagnosticsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = android.view.View.GONE
+        }
+        // 제목 클릭 리스너에서 사용할 수 있도록 뷰 생성 후 연결한다.
+        title.setOnClickListener {
+            todayDiagnosticsExpanded = !todayDiagnosticsExpanded
+            diagnosticsContent.visibility =
+                if (todayDiagnosticsExpanded) android.view.View.VISIBLE
+                else android.view.View.GONE
+            title.text = if (todayDiagnosticsExpanded) {
+                "오늘 자동수락 진단 로그  ▴"
+            } else {
+                "오늘 자동수락 진단 로그  ▾"
+            }
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(diagnosticsContent)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(300)
+            )
+        }
+
+        val description = TextView(this).apply {
+            text = "오늘 자동수락기가 기록한 판정·처리시간·클릭 결과입니다. 최근 기록이 위에 표시됩니다."
+            textSize = 10f
+            setTextColor(0xFF8491A3.toInt())
+            setPadding(0, 0, 0, dp(8))
+        }
+        diagnosticsContent.addView(description)
+
+        val logList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        todayDiagnosticsList = logList
+        diagnosticsContent.addView(logList)
+
+        card.addView(scroll)
+        parent.addView(
+            card,
+            insertIndex.coerceIn(0, parent.childCount),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+
+        refreshTodayAutomationDiagnostics()
+    }
+
+    private fun refreshTodayAutomationDiagnostics() {
+        val summaryView = todayDiagnosticsSummary ?: return
+        val listView = todayDiagnosticsList ?: return
+
+        val raw = preferences.getString("automationReports", "[]") ?: "[]"
+        val reports = try {
+            JSONArray(raw)
+        } catch (_: Exception) {
+            JSONArray()
+        }
+
+        val calendar = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val startOfToday = calendar.timeInMillis
+        val endOfToday = startOfToday + 24L * 60L * 60L * 1000L
+
+        val todayItems = mutableListOf<JSONObject>()
+        for (i in 0 until reports.length()) {
+            val item = reports.optJSONObject(i) ?: continue
+            val time = item.optLong("time", 0L)
+            if (time >= startOfToday && time < endOfToday) {
+                todayItems.add(item)
+            }
+        }
+
+        val acceptedCount = todayItems.count {
+            it.optString("stage") == "ACCEPT_CLICKED"
+        }
+        val timingCount = todayItems.count {
+            it.optString("stage") == "CALL_TIMING"
+        }
+        val failureCount = todayItems.count {
+            it.optString("stage") == "DETAIL_TIMEOUT" ||
+                it.optString("stage") == "DETAIL_ENTER_FAILED"
+        }
+
+        summaryView.text =
+            "오늘 기록 ${todayItems.size}건  ·  처리시간 ${timingCount}건  ·  " +
+            "수락 버튼 클릭 ${acceptedCount}건  ·  진입 실패/시간초과 ${failureCount}건"
+
+        listView.removeAllViews()
+        if (todayItems.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "아직 오늘 기록이 없습니다. 자동수락기를 실행하면 여기에 기록이 쌓입니다."
+                textSize = 12f
+                setTextColor(0xFF8491A3.toInt())
+                setPadding(0, dp(10), 0, dp(10))
+            }
+            listView.addView(empty)
+            return
+        }
+
+        fun stageName(stage: String): String = when (stage) {
+            "CALL_DECISION" -> "콜 판정"
+            "CALL_TIMING" -> "처리시간"
+            "DETAIL_ENTER_CLICKED" -> "상세 진입 클릭"
+            "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
+            "ACCEPT_CLICKED" -> "수락 버튼 클릭 성공"
+            "POPUP_ACCEPT_CLICKED" -> "상단 팝업 선택 클릭"
+            "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
+            "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
+            "CANDIDATE_SELECTED" -> "최종 후보 선정"
+            "CANDIDATE_NOT_SELECTED" -> "다른 후보 우선 선택"
+            else -> stage.ifBlank { "기타 기록" }
+        }
+
+        val timeFormat = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA)
+        todayItems.asReversed().take(100).forEach { item ->
+            val time = timeFormat.format(java.util.Date(item.optLong("time")))
+            val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+            val stage = item.optString("stage")
+            val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+            val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+            val fare = if (item.isNull("fare")) "" else {
+                " · ${"%,d".format(item.optInt("fare"))}원"
+            }
+            val decision = item.optString("decision").trim()
+            val detail = item.optString("detail").trim()
+
+            val stageColor = when (stage) {
+                "ACCEPT_CLICKED" -> 0xFF238653.toInt()
+                "DETAIL_ENTER_FAILED", "DETAIL_TIMEOUT" -> 0xFFD04444.toInt()
+                "CALL_TIMING" -> 0xFF246BCE.toInt()
+                else -> 0xFF526176.toInt()
+            }
+
+            val entry = TextView(this).apply {
+                text = buildString {
+                    append("[$time] $strategy · ${stageName(stage)}")
+                    if (origin.isNotBlank() || destination.isNotBlank()) {
+                        append("\\n")
+                        append(origin.ifBlank { "출발지 미확인" })
+                        append(" → ")
+                        append(destination.ifBlank { "도착지 미확인" })
+                        append(fare)
+                    }
+                    if (decision.isNotBlank()) {
+                        append("\\n판정: ")
+                        append(decision)
+                    }
+                    if (detail.isNotBlank()) {
+                        append("\\n")
+                        append(detail)
+                    }
+                }
+                textSize = 11f
+                setTextColor(stageColor)
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    setStroke(dp(1), 0xFFE6EAF0.toInt())
+                    cornerRadius = dp(7).toFloat()
+                }
+            }
+            listView.addView(entry, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(6)
+            })
+        }
+
+        if (todayItems.size > 100) {
+            val more = TextView(this).apply {
+                text = "최근 100건 표시 중 · 전체 ${todayItems.size}건은 '자동화 판정 보고서'에서 확인할 수 있습니다."
+                textSize = 10f
+                setTextColor(0xFF8491A3.toInt())
+                setPadding(0, dp(5), 0, dp(5))
+            }
+            listView.addView(more)
         }
     }
 
@@ -2908,6 +3163,8 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         } else {
             "접근성 서비스: 꺼져 있음"
         }
+
+        refreshTodayAutomationDiagnostics()
 
         if (!isAccessibilityEnabled() && !accessibilityDialogShowing) {
             showAccessibilityDialog()
