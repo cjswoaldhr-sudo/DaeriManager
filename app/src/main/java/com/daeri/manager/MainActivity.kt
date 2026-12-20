@@ -2168,14 +2168,34 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         savedEnabled: Boolean = true,
         savedPriority: Int = 2
     ) {
+        // 목적지 하나를 두 줄로 구성해 입력칸 너비를 확보한다.
         val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            }
+        }
+
+        val controlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(5)
+                topMargin = dp(3)
             }
         }
 
@@ -2184,17 +2204,17 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             buttonTintList = ColorStateList.valueOf(
                 android.graphics.Color.rgb(45, 110, 190)
             )
-            setPadding(0, 0, dp(2), 0)
+            setPadding(0, 0, dp(4), 0)
             contentDescription = "목적지 활성화"
         }
 
         val priorityButton = Button(this).apply {
-            text = if (savedPriority == 1) "1" else "2"
+            text = if (savedPriority == 1) "기본" else "개별"
             textSize = 13f
-            minWidth = 0
-            minHeight = dp(42)
-            setPadding(0, 0, 0, 0)
-            contentDescription = "규칙 분류 전환: 1은 기본, 2는 개별"
+            minWidth = dp(76)
+            minHeight = dp(40)
+            setPadding(dp(8), 0, dp(8), 0)
+            contentDescription = "규칙 그룹 전환: 기본 또는 개별"
         }
 
         val destinationInput = createInput("도착지 (비우면 전체)", savedDestination)
@@ -2208,7 +2228,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         val priceMinusButton = Button(this).apply {
             text = "−"
             textSize = 18f
-            minWidth = 0
+            minWidth = dp(38)
             minHeight = dp(42)
             setPadding(0, 0, 0, 0)
             contentDescription = "최소 금액 1,000원 낮추기"
@@ -2217,7 +2237,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         val pricePlusButton = Button(this).apply {
             text = "+"
             textSize = 18f
-            minWidth = 0
+            minWidth = dp(38)
             minHeight = dp(42)
             setPadding(0, 0, 0, 0)
             contentDescription = "최소 금액 1,000원 높이기"
@@ -2240,47 +2260,51 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
         val removeButton = Button(this).apply {
             text = "삭제"
-            textSize = 11f
-            minHeight = dp(42)
-            minWidth = dp(48)
+            textSize = 12f
+            minHeight = dp(40)
+            minWidth = dp(56)
         }
 
-        row.addView(enabledCheckBox, LinearLayout.LayoutParams(dp(34), dp(48)))
-        row.addView(
+        controlRow.addView(
+            enabledCheckBox,
+            LinearLayout.LayoutParams(0, dp(44), 1f)
+        )
+        controlRow.addView(
             priorityButton,
-            LinearLayout.LayoutParams(dp(32), dp(42)).apply {
+            LinearLayout.LayoutParams(dp(84), dp(42)).apply {
+                marginEnd = dp(6)
+            }
+        )
+        controlRow.addView(
+            removeButton,
+            LinearLayout.LayoutParams(dp(60), dp(42))
+        )
+
+        inputRow.addView(
+            destinationInput,
+            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(6)
+            }
+        )
+        inputRow.addView(
+            priceInput,
+            LinearLayout.LayoutParams(0, dp(48), 0.62f).apply {
                 marginEnd = dp(4)
             }
         )
-
-        row.addView(
-            destinationInput,
-            LinearLayout.LayoutParams(0, dp(48), 1f).apply {
-                marginEnd = dp(5)
-            }
-        )
-
-        row.addView(
-            priceInput,
-            LinearLayout.LayoutParams(0, dp(48), 0.8f).apply {
-                marginEnd = dp(3)
-            }
-        )
-        row.addView(
+        inputRow.addView(
             priceMinusButton,
-            LinearLayout.LayoutParams(dp(34), dp(42)).apply {
-                marginEnd = dp(2)
-            }
-        )
-        row.addView(
-            pricePlusButton,
-            LinearLayout.LayoutParams(dp(34), dp(42)).apply {
+            LinearLayout.LayoutParams(dp(38), dp(42)).apply {
                 marginEnd = dp(3)
             }
         )
+        inputRow.addView(
+            pricePlusButton,
+            LinearLayout.LayoutParams(dp(38), dp(42))
+        )
 
-        row.addView(removeButton, LinearLayout.LayoutParams(dp(52), dp(44)))
-
+        row.addView(controlRow)
+        row.addView(inputRow)
         group.destinationsContainer.addView(row)
 
         val destinationViews = DestinationViews(
@@ -2297,12 +2321,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         }
 
         priorityButton.setOnClickListener {
-            priorityButton.text = if (priorityButton.text.toString() == "1") "2" else "1"
+            priorityButton.text =
+                if (priorityButton.text.toString() == "기본") "개별" else "기본"
             priorityButton.contentDescription =
-                if (priorityButton.text.toString() == "1") {
-                    "기본 규칙 1"
+                if (priorityButton.text.toString() == "기본") {
+                    "기본 규칙 그룹"
                 } else {
-                    "개별 규칙 2"
+                    "개별 규칙 그룹"
                 }
             saveTextSettings()
         }
