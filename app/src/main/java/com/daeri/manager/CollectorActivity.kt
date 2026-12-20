@@ -53,7 +53,7 @@ class CollectorActivity : Activity() {
         SimpleDateFormat("yyyy-MM-dd (EEEE)", Locale.KOREA)
 
     private val timeFormat =
-        SimpleDateFormat("HH:mm:ss", Locale.KOREA)
+        SimpleDateFormat("HH:mm", Locale.KOREA)
 
     private val colorBackground = Color.rgb(244, 247, 251)
     private val colorCard = Color.WHITE
