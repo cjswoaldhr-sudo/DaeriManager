@@ -173,6 +173,9 @@ class CallAccessibilityService : AccessibilityService() {
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
     private var activeCallDetectedAtElapsedMs = 0L
+    // 상세화면 수락 버튼 탐색 및 클릭 구간별 처리시간 측정
+    private var acceptSearchStartedAtElapsedMs = 0L
+    private var acceptButtonFoundAtElapsedMs = 0L
 
     private fun rememberCallDetection(fingerprint: String, detectedAtElapsedMs: Long) {
         if (fingerprint.isBlank()) return
@@ -1091,16 +1094,39 @@ class CallAccessibilityService : AccessibilityService() {
                 appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면에서 15초 내 수락 버튼을 찾지 못함")
                 pendingAutoAccept = false
                 pendingSince = 0L
+                acceptSearchStartedAtElapsedMs = 0L
+                acceptButtonFoundAtElapsedMs = 0L
                 resetScanState("상세 화면 대기 시간 초과")
                 scheduleNextTick()
                 return
             }
 
+            if (acceptSearchStartedAtElapsedMs <= 0L) {
+                acceptSearchStartedAtElapsedMs = SystemClock.elapsedRealtime()
+            }
             val acceptText = findTextNode(root, "수락")
             if (acceptText != null) {
+                if (acceptButtonFoundAtElapsedMs <= 0L) {
+                    acceptButtonFoundAtElapsedMs = SystemClock.elapsedRealtime()
+                }
                 val clickableParent = findClickableAncestor(acceptText, root, 0.90f)
+                val clickStartedAtElapsedMs = SystemClock.elapsedRealtime()
                 val clicked = clickableParent?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
                 if (clicked) {
+                    val clickCompletedAtElapsedMs = SystemClock.elapsedRealtime()
+                    val searchToFoundMs =
+                        (acceptButtonFoundAtElapsedMs - acceptSearchStartedAtElapsedMs).coerceAtLeast(0L)
+                    val foundToClickMs =
+                        (clickCompletedAtElapsedMs - acceptButtonFoundAtElapsedMs).coerceAtLeast(0L)
+                    val clickActionMs =
+                        (clickCompletedAtElapsedMs - clickStartedAtElapsedMs).coerceAtLeast(0L)
+                    val buttonTimingMessage =
+                        "수락 버튼 탐색 시작→발견 ${searchToFoundMs}ms, " +
+                        "발견→클릭 성공 ${foundToClickMs}ms, " +
+                        "클릭 명령 처리 ${clickActionMs}ms"
+                    Log.i(TAG_ACTION, "[처리시간] $buttonTimingMessage")
+                    appendAutomationReport("CALL_TIMING", detail = buttonTimingMessage)
+
                     val elapsed = callElapsedSinceDetection()
                     Log.w(TAG_ACTION, "상세 화면 수락 버튼 클릭 성공")
                     if (elapsed != null) {
@@ -1562,6 +1588,8 @@ class CallAccessibilityService : AccessibilityService() {
         automationScheduled = false
         pendingAutoAccept = false
         pendingSince = 0L
+        acceptSearchStartedAtElapsedMs = 0L
+        acceptButtonFoundAtElapsedMs = 0L
         refreshGestureInProgress = false
         activeCallDetectedAtElapsedMs = 0L
 
