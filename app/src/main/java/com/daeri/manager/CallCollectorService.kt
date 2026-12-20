@@ -828,7 +828,7 @@ class CallCollectorService : AccessibilityService() {
         }
 
         val message =
-            popupStatus + "; 화면Bounds=" + rootBounds +
+            "수집경로=콜수집기; " + popupStatus + "; 화면Bounds=" + rootBounds +
                 "; 기록노드수=" + nodeCount +
                 "; 텍스트항목수=" + rawItems.size +
                 "; 원본텍스트=[" + rawText + "]" +
