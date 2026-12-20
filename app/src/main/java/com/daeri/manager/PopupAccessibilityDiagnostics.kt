@@ -3,6 +3,7 @@ package com.daeri.manager
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Rect
 import android.os.Build
+import android.util.DisplayMetrics
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -43,10 +44,17 @@ internal object PopupAccessibilityDiagnostics {
                 if (state.isNotBlank()) extra.add("state=" + state)
                 otherValues.addAll(listOf(hint, pane, tooltip, state).filter { it.isNotBlank() })
             }
+            val actions = try { node.actionList.joinToString(",") { it.id.toString() + ":" + clean(it.label) } } catch (_: Exception) { "확인실패" }
             tree.append("NODE#" + nodeCount + " depth=" + depth + " pkg=" + clean(node.packageName) +
                 " class=" + clean(node.className) + " id=" + node.viewIdResourceName.orEmpty() +
                 " text=[" + text + "] desc=[" + desc + "] " + extra.joinToString(" ") +
-                " bounds=" + bounds + " clickable=" + node.isClickable + " enabled=" + node.isEnabled + "\n")
+                " bounds=" + bounds + " size=" + bounds.width() + "x" + bounds.height() +
+                " clickable=" + node.isClickable + " longClickable=" + node.isLongClickable +
+                " focusable=" + node.isFocusable + " focused=" + node.isFocused +
+                " selected=" + node.isSelected + " enabled=" + node.isEnabled +
+                " visible=" + node.isVisibleToUser + " scrollable=" + node.isScrollable +
+                " important=" + node.isImportantForAccessibility +
+                " childCount=" + node.childCount + " actions=[" + actions + "]\n")
             for (i in 0 until node.childCount) {
                 if (nodeCount >= MAX_NODES || output.length + tree.length >= MAX_TREE_CHARS) { truncated = true; break }
                 val child = node.getChild(i) ?: continue
@@ -56,10 +64,36 @@ internal object PopupAccessibilityDiagnostics {
         val eventTexts = event.text.map { clean(it) }.filter { it.isNotBlank() }
         val eventDescription = clean(event.contentDescription)
         val windows: List<AccessibilityWindowInfo>? = try { service.windows } catch (_: Exception) { null }
-        output.append("수집경로=" + source + "; 이벤트=" + event.eventType +
+        val display = DisplayMetrics()
+        try {
+            @Suppress("DEPRECATION")
+            (service.getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager)
+                .defaultDisplay.getRealMetrics(display)
+        } catch (_: Exception) {}
+        output.append("수집경로=" + source + "; 수집시각=" + System.currentTimeMillis() +
+            "; 이벤트=" + event.eventType + "; eventTime=" + event.eventTime +
             "; eventPackage=" + clean(event.packageName) + "; eventClass=" + clean(event.className) +
+            "; windowId=" + event.windowId + "; action=" + event.action +
+            "; movementGranularity=" + event.movementGranularity +
             "; contentChangeTypes=" + (if (Build.VERSION.SDK_INT >= 19) event.contentChangeTypes else "N/A") +
             "; eventText=[" + eventTexts.joinToString(" | ").take(1200) + "]; eventDescription=[" + eventDescription + "]\n")
+        output.append("DISPLAY widthPixels=" + display.widthPixels + "; heightPixels=" + display.heightPixels +
+            "; density=" + display.density + "; densityDpi=" + display.densityDpi +
+            "; scaledDensity=" + display.scaledDensity + "\n")
+        val eventSource = try { event.source } catch (_: Exception) { null }
+        if (eventSource != null) {
+            val sourceBounds = Rect()
+            try { eventSource.getBoundsInScreen(sourceBounds) } catch (_: Exception) {}
+            output.append("EVENT_SOURCE pkg=" + clean(eventSource.packageName) +
+                "; class=" + clean(eventSource.className) + "; viewId=" + eventSource.viewIdResourceName.orEmpty() +
+                "; text=[" + clean(eventSource.text) + "]; desc=[" + clean(eventSource.contentDescription) +
+                "]; bounds=" + sourceBounds + "\n")
+            val sourceTree = StringBuilder()
+            dumpNode(eventSource, 0, sourceTree)
+            output.append("EVENT_SOURCE_TREE {\n").append(sourceTree).append("}\n")
+        } else {
+            output.append("EVENT_SOURCE 없음\n")
+        }
         if (windows == null) {
             output.append("접근성창목록=확인실패\n")
         } else {
@@ -113,6 +147,10 @@ internal object PopupAccessibilityDiagnostics {
         val signature = message.hashCode().toString()
         if (lastSignatures[source] == signature) return null
         lastSignatures[source] = signature
+        if (lastSignatures.size > 20) {
+            val firstKey = lastSignatures.keys.firstOrNull()
+            if (firstKey != null && firstKey != source) lastSignatures.remove(firstKey)
+        }
         return message
     }
 }
