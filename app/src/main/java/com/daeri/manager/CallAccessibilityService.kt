@@ -87,6 +87,19 @@ class CallAccessibilityService : AccessibilityService() {
         val distanceKm: Double
     )
 
+    // 콜 판정에 필요한 설정은 서비스 메모리에 한 묶음으로 보관한다.
+    private data class DecisionSettings(
+        val longDistanceRules: List<LongDistanceRule> = emptyList(),
+        val destinationBlacklist: List<String> = emptyList(),
+        val originDistanceRules: List<OriginDistanceRule> = emptyList(),
+        val excludeAffiliate: Boolean = true,
+        val recommendedFareEnabled: Boolean = false,
+        val waypointMinPrice: Int = 0
+    )
+
+    @Volatile
+    private var decisionSettings = DecisionSettings()
+
     private data class ScanCandidate(
         val fingerprint: String,
         val pageIndex: Int,
@@ -188,6 +201,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var registeredPreferences: SharedPreferences? = null
 
     private val settingsRefreshRunnable = Runnable {
+        refreshDecisionSettings()
         seenCalls.clear()
         lastOriginDistanceLog = ""
         lastOriginDistanceSettingsLog = ""
@@ -284,6 +298,9 @@ class CallAccessibilityService : AccessibilityService() {
 
         registeredPreferences =
             getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+
+        // 서비스 연결 시 최초 한 번만 설정을 읽어 메모리에 준비한다.
+        refreshDecisionSettings()
 
         registeredPreferences?.registerOnSharedPreferenceChangeListener(
             preferenceChangeListener
@@ -2195,34 +2212,8 @@ class CallAccessibilityService : AccessibilityService() {
             .trim()
     }
 
-    private fun getDestinationBlacklist(): List<String> {
-        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-
-        if (!preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)) {
-            return emptyList()
-        }
-
-        val saved = preferences.getString(PREF_BLACKLIST, "[]") ?: "[]"
-        val words = mutableListOf<String>()
-
-        try {
-            val array = JSONArray(saved)
-
-            for (i in 0 until array.length()) {
-                val word = normalizeBlacklistText(
-                    array.optString(i, "")
-                )
-
-                if (word.isNotBlank()) {
-                    words.add(word)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG_RESULT, "목적지 블랙리스트 읽기 실패", e)
-        }
-
-        return words.distinct()
-    }
+    private fun getDestinationBlacklist(): List<String> =
+        decisionSettings.destinationBlacklist
 
     // --------------------------------------------------
     // 출발지별 KM 허용 거리
@@ -2235,51 +2226,14 @@ class CallAccessibilityService : AccessibilityService() {
             .trim()
     }
 
-    private fun getOriginDistanceRules(): List<OriginDistanceRule> {
-        val saved = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-            .getString(PREF_ORIGIN_DISTANCES, "[]") ?: "[]"
+    private fun getOriginDistanceRules(): List<OriginDistanceRule> =
+        decisionSettings.originDistanceRules
 
-        if (saved != lastOriginDistanceSettingsLog) {
-            lastOriginDistanceSettingsLog = saved
-            Log.d(TAG_RESULT, "출발지 거리 원본 설정값: $saved")
-        }
-
-        val rules = mutableListOf<OriginDistanceRule>()
-
-        try {
-            val array = JSONArray(saved)
-
-            for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i) ?: continue
-
-                val origin = normalizeOriginText(
-                    item.optString("origin", "")
-                )
-
-                val distanceValue = item.optString("distance", "")
-                    .replace("km", "", ignoreCase = true)
-                    .trim()
-                    .toDoubleOrNull()
-
-                if (distanceValue != null && distanceValue >= 0) {
-                    rules.add(
-                        OriginDistanceRule(
-                            origin = origin,
-                            distanceKm = distanceValue
-                        )
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG_RESULT, "출발지별 KM 설정 읽기 실패", e)
-        }
-
-        return rules
-    }
-
-    private fun getAllowedDistanceKm(origin: String): Double {
+    private fun getAllowedDistanceKm(
+        origin: String,
+        rules: List<OriginDistanceRule> = getOriginDistanceRules()
+    ): Double {
         val normalizedOrigin = normalizeOriginText(origin)
-        val rules = getOriginDistanceRules()
 
         val matchedSpecificRule = if (normalizedOrigin.isNotBlank()) {
             rules
@@ -2340,43 +2294,95 @@ class CallAccessibilityService : AccessibilityService() {
     // 출발지 / 목적지 금액 규칙 불러오기
     // --------------------------------------------------
 
-    private fun getLongDistanceRules(): List<LongDistanceRule> {
-        val saved = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-            .getString("longDistanceRules", "[]") ?: "[]"
+    private fun getLongDistanceRules(): List<LongDistanceRule> =
+        decisionSettings.longDistanceRules
 
-        val rules = mutableListOf<LongDistanceRule>()
+    // 설정 변경 시에만 저장소를 읽고 JSON을 해석한다.
+    // 완성된 불변 설정 묶음을 한 번에 교체해 판정 중 설정이 섞이지 않게 한다.
+    private fun refreshDecisionSettings() {
+        val preferences = registeredPreferences
+            ?: getSharedPreferences("DaeriSettings", MODE_PRIVATE)
 
+        val longDistanceRules = mutableListOf<LongDistanceRule>()
+        val savedRules = preferences.getString("longDistanceRules", "[]") ?: "[]"
         try {
-            val array = JSONArray(saved)
-
+            val array = JSONArray(savedRules)
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
-
                 val origin = item.optString("origin", "")
-                    .trim()
-                    .replace(" ", "")
-                    .replace('\u00A0', ' ')
-
+                    .trim().replace(" ", "").replace('\u00A0', ' ')
                 val destination = item.optString("destination", "")
-                    .trim()
-                    .replace(" ", "")
-                    .replace('\u00A0', ' ')
-
+                    .trim().replace(" ", "").replace('\u00A0', ' ')
                 val price = item.optString("price").toIntOrNull()
                 val enabled = item.optBoolean("enabled", true)
                 val priority = item.optInt("priority", 2).let {
                     if (it == 1 || it == 2) it else 2
                 }
-
                 if (enabled && price != null && price >= 0) {
-                    rules.add(LongDistanceRule(origin, destination, price, priority))
+                    longDistanceRules.add(
+                        LongDistanceRule(origin, destination, price, priority)
+                    )
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG_RESULT, "출발지/도착지 설정 읽기 실패", e)
         }
 
-        return rules
+        val blacklist = mutableListOf<String>()
+        val blacklistEnabled = preferences.getBoolean(PREF_BLACKLIST_ENABLED, true)
+        val savedBlacklist = preferences.getString(PREF_BLACKLIST, "[]") ?: "[]"
+        if (blacklistEnabled) {
+            try {
+                val array = JSONArray(savedBlacklist)
+                for (i in 0 until array.length()) {
+                    val word = normalizeBlacklistText(array.optString(i, ""))
+                    if (word.isNotBlank()) blacklist.add(word)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_RESULT, "목적지 블랙리스트 읽기 실패", e)
+            }
+        }
+
+        val originDistanceRules = mutableListOf<OriginDistanceRule>()
+        val savedDistances = preferences.getString(PREF_ORIGIN_DISTANCES, "[]") ?: "[]"
+        if (savedDistances != lastOriginDistanceSettingsLog) {
+            lastOriginDistanceSettingsLog = savedDistances
+            Log.d(TAG_RESULT, "출발지 거리 원본 설정값: $savedDistances")
+        }
+        try {
+            val array = JSONArray(savedDistances)
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val origin = normalizeOriginText(item.optString("origin", ""))
+                val distanceValue = item.optString("distance", "")
+                    .replace("km", "", ignoreCase = true)
+                    .trim()
+                    .toDoubleOrNull()
+                if (distanceValue != null && distanceValue >= 0) {
+                    originDistanceRules.add(OriginDistanceRule(origin, distanceValue))
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "출발지별 KM 설정 읽기 실패", e)
+        }
+
+        val waypointMinPrice = preferences.getString("waypointMinPrice", "0")
+            ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
+        decisionSettings = DecisionSettings(
+            longDistanceRules = longDistanceRules.toList(),
+            destinationBlacklist = blacklist.distinct(),
+            originDistanceRules = originDistanceRules.toList(),
+            excludeAffiliate = preferences.getBoolean("excludeAffiliate", true),
+            recommendedFareEnabled = preferences.getBoolean(PREF_RECOMMENDED_FARE, false),
+            waypointMinPrice = waypointMinPrice
+        )
+
+        Log.d(
+            TAG_RESULT,
+            "콜 판정 설정 메모리 갱신 완료: 규칙=${longDistanceRules.size}, " +
+                "블랙리스트=${blacklist.distinct().size}, 거리규칙=${originDistanceRules.size}"
+        )
     }
 
     // --------------------------------------------------
@@ -2632,18 +2638,13 @@ class CallAccessibilityService : AccessibilityService() {
                 .orEmpty()
 
         val origin = currentOrigin
-        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+        val settings = decisionSettings
 
-        val excludeAffiliate = preferences.getBoolean("excludeAffiliate", true)
-        val recommendedFareEnabled =
-            preferences.getBoolean(PREF_RECOMMENDED_FARE, false)
+        val excludeAffiliate = settings.excludeAffiliate
+        val recommendedFareEnabled = settings.recommendedFareEnabled
+        val waypointMinPrice = settings.waypointMinPrice
 
-        val waypointMinPrice = preferences
-            .getString("waypointMinPrice", "0")
-            ?.toIntOrNull()
-            ?.coerceAtLeast(0) ?: 0
-
-        val allRules = getLongDistanceRules()
+        val allRules = settings.longDistanceRules
 
         val normalizedOrigin = origin
             .replace(" ", "")
@@ -2652,13 +2653,13 @@ class CallAccessibilityService : AccessibilityService() {
 
         val normalizedDestination = normalizeBlacklistText(destination)
 
-        val allowedDistanceKm = getAllowedDistanceKm(origin)
+        val allowedDistanceKm = getAllowedDistanceKm(origin, settings.originDistanceRules)
         val actualDistanceKm = parseDistanceKm(distance)
 
         val isDistanceExceeded = actualDistanceKm != null &&
                 actualDistanceKm > allowedDistanceKm
 
-        val matchedBlacklistWord = getDestinationBlacklist()
+        val matchedBlacklistWord = settings.destinationBlacklist
             .firstOrNull { word ->
                 normalizedDestination.contains(word)
             }
