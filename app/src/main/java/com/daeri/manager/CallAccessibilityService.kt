@@ -1369,8 +1369,8 @@ class CallAccessibilityService : AccessibilityService() {
         fun describeNode(node: AccessibilityNodeInfo, label: String): String {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            val text = node.text?.toString().orEmpty().replace("\\n", " ").take(50)
-            val desc = node.contentDescription?.toString().orEmpty().replace("\\n", " ").take(50)
+            val text = node.text?.toString().orEmpty().replace("\n", " ").take(50)
+            val desc = node.contentDescription?.toString().orEmpty().replace("\n", " ").take(50)
             val actions = node.actionList.joinToString(",") { it.id.toString() }
             return "$label class=${node.className}, id=${node.viewIdResourceName}, " +
                 "text=[$text], desc=[$desc], bounds=$bounds, " +
@@ -1424,10 +1424,10 @@ class CallAccessibilityService : AccessibilityService() {
             lines.add("X 텍스트/설명 또는 우측 상단 소형 노드 후보를 찾지 못함")
         }
 
-        Log.w(TAG_ACTION, "========== 팝업 X 영역 진단 시작 ==========\\n" +
-            lines.joinToString("\\n") +
-            "\\n진단 전용: 이번 단계에서는 클릭/좌표 터치를 실행하지 않음" +
-            "\\n========== 팝업 X 영역 진단 종료 ==========")
+        Log.w(TAG_ACTION, "========== 팝업 X 영역 진단 시작 ==========\n" +
+            lines.joinToString("\n") +
+            "\n진단 전용: 이번 단계에서는 클릭/좌표 터치를 실행하지 않음" +
+            "\n========== 팝업 X 영역 진단 종료 ==========")
 
         return false
     }
