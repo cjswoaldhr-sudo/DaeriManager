@@ -17,14 +17,38 @@ data class CallRecord(
     val fare: Int,
     val distance: String,
     val isAffiliate: Boolean,
-    val hasWaypoint: Boolean
+    val hasWaypoint: Boolean,
+    val detailDestination: String = "",
+    val detailStatus: Int = 0
 )
 
 class CollectorDatabase(context: Context) :
-    SQLiteOpenHelper(context, "collector.db", null, 3) {
+    SQLiteOpenHelper(context, "collector.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         createCallsTable(db, "calls")
+        addDetailColumns(db)
+        createLogsTable(db)
+    }
+
+    private fun addDetailColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE calls ADD COLUMN detail_destination TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE calls ADD COLUMN detail_status INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE calls ADD COLUMN detail_error TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun createLogsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS collector_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                log_time INTEGER NOT NULL,
+                level TEXT NOT NULL,
+                stage TEXT NOT NULL,
+                message TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     private fun createCallsTable(db: SQLiteDatabase, tableName: String) {
@@ -59,6 +83,11 @@ class CollectorDatabase(context: Context) :
         // 거리 항목을 중복 판정 키에서 제외
         if (oldVersion < 3) {
             migrateToVersion3(db)
+        }
+
+        if (oldVersion < 4) {
+            addDetailColumns(db)
+            createLogsTable(db)
         }
     }
 
@@ -384,7 +413,13 @@ class CollectorDatabase(context: Context) :
                         ) == 1,
                         hasWaypoint = cursor.getInt(
                             cursor.getColumnIndexOrThrow("waypoint")
-                        ) == 1
+                        ) == 1,
+                        detailDestination = cursor.getString(
+                            cursor.getColumnIndexOrThrow("detail_destination")
+                        ) ?: "",
+                        detailStatus = cursor.getInt(
+                            cursor.getColumnIndexOrThrow("detail_status")
+                        )
                     )
                 )
             }
@@ -415,6 +450,103 @@ class CollectorDatabase(context: Context) :
         }
 
         return dates.toList()
+    }
+
+
+    data class CollectorLog(
+        val id: Long,
+        val logTime: Long,
+        val level: String,
+        val stage: String,
+        val message: String
+    )
+
+    fun addCollectorLog(level: String, stage: String, message: String) {
+        val values = ContentValues().apply {
+            put("log_time", System.currentTimeMillis())
+            put("level", level)
+            put("stage", stage)
+            put("message", message.take(1000))
+        }
+        writableDatabase.insert("collector_logs", null, values)
+        writableDatabase.execSQL(
+            "DELETE FROM collector_logs WHERE id NOT IN " +
+                    "(SELECT id FROM collector_logs ORDER BY id DESC LIMIT 500)"
+        )
+    }
+
+    fun getRecentCollectorLogs(limit: Int = 100): List<CollectorLog> {
+        val result = mutableListOf<CollectorLog>()
+        readableDatabase.rawQuery(
+            "SELECT id, log_time, level, stage, message " +
+                    "FROM collector_logs ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 500).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    CollectorLog(
+                        id = cursor.getLong(0),
+                        logTime = cursor.getLong(1),
+                        level = cursor.getString(2) ?: "INFO",
+                        stage = cursor.getString(3) ?: "",
+                        message = cursor.getString(4) ?: ""
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun clearCollectorLogs() {
+        writableDatabase.delete("collector_logs", null, null)
+    }
+
+    fun getDetailStatus(
+        origin: String,
+        destination: String,
+        affiliate: Boolean,
+        waypoint: Boolean
+    ): Int {
+        val key = makeCallKey(origin, destination, affiliate, waypoint)
+        return readableDatabase.rawQuery(
+            "SELECT detail_status FROM calls WHERE call_key = ?",
+            arrayOf(key)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    fun updateDetailResult(
+        origin: String,
+        destination: String,
+        affiliate: Boolean,
+        waypoint: Boolean,
+        detailDestination: String,
+        status: Int,
+        error: String = ""
+    ) {
+        val key = makeCallKey(origin, destination, affiliate, waypoint)
+        val values = ContentValues().apply {
+            put("detail_destination", detailDestination)
+            put("detail_status", status)
+            put("detail_error", error)
+        }
+        writableDatabase.update("calls", values, "call_key = ?", arrayOf(key))
+    }
+
+    fun getDetailError(
+        origin: String,
+        destination: String,
+        affiliate: Boolean,
+        waypoint: Boolean
+    ): String {
+        val key = makeCallKey(origin, destination, affiliate, waypoint)
+        return readableDatabase.rawQuery(
+            "SELECT detail_error FROM calls WHERE call_key = ?",
+            arrayOf(key)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) ?: "" else ""
+        }
     }
 
     fun deleteAll() {
