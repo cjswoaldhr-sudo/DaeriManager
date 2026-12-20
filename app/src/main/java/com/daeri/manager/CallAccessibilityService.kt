@@ -2485,15 +2485,32 @@ class CallAccessibilityService : AccessibilityService() {
             val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             val strategy = prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT"
 
-            // 판정 기록은 화면에 저장되는 핵심 내용이 모두 같을 때만 10분간 합친다.
-            // 금액/출발지/목적지/판정/세부내역/전략 중 하나라도 달라지면 새 기록이다.
-            val key = listOf(
-                stage, fingerprint, origin, destination, fare?.toString() ?: "",
-                decision, detail, strategy
-            ).joinToString("|")
+            // CALL_DECISION은 팝업과 하단 콜카드가 같은 콜을 각각 분석할 수 있다.
+            // 이때 화면별 텍스트/세부내역 차이 때문에 중복 저장되지 않도록,
+            // analyzeCall에서 만든 공통 콜 fingerprint를 기준으로 합친다.
+            // fingerprint에는 정규화된 출발지/목적지/거리/콜 유형이 포함되고,
+            // 전달되는 fingerprint에는 금액도 포함되어 있어 다른 콜을 무리하게 합치지 않는다.
+            val key = if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
+                "CALL_DECISION|$fingerprint"
+            } else {
+                // 그 외 보고서는 기존 기준을 그대로 유지한다.
+                listOf(
+                    stage, fingerprint, origin, destination, fare?.toString() ?: "",
+                    decision, detail, strategy
+                ).joinToString("|")
+            }
             val memo = reportMemos[key]
 
-            if (memo != null && now - memo.time < repeatWindow) return
+            if (memo != null && now - memo.time < repeatWindow) {
+                if (stage == "CALL_DECISION") {
+                    Log.d(
+                        TAG_RESULT,
+                        "팝업/일반 콜카드 판정보고서 중복 통합: " +
+                                "${origin} → ${destination}, ${fare ?: 0}원"
+                    )
+                }
+                return
+            }
 
             // 기억 목록이 너무 커지지 않게 오래된 것부터 정리
             if (reportMemos.size >= 3000) {
