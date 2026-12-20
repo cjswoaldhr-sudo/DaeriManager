@@ -167,6 +167,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     // 상단 근거리 팝업은 일반 목록과 별도로 감지한다.
     private var lastPopupFingerprint = ""
+    private var lastPopupRawSignature = ""
     private var lastPopupActionFingerprint = ""
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
@@ -1346,13 +1347,24 @@ class CallAccessibilityService : AccessibilityService() {
         allowAction: Boolean
     ): Boolean {
         val popupNode = findTopPopupNode(root) ?: run {
+            val candidate = findTopPopupCandidateNode(root)
+            if (candidate != null) {
+                captureTopPopupDiagnostics(candidate, null, "팝업 후보 발견, 필수 정보 인식 조건 미충족")
+                return false
+            }
             lastPopupFingerprint = ""
-                lastPopupActionFingerprint = ""
+            lastPopupRawSignature = ""
+            lastPopupActionFingerprint = ""
             popupActionInProgress = false
             return false
         }
         val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
-        val info = analyzeCall(popupNode) ?: return false
+        val info = analyzeCall(popupNode)
+        if (info == null) {
+            captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
+            return true
+        }
+        captureTopPopupDiagnostics(popupNode, info, "팝업 정보 분석 성공")
         val fingerprint = createFingerprint(info)
         rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
         rememberCallDecisionCompleted(fingerprint)
@@ -1457,6 +1469,111 @@ class CallAccessibilityService : AccessibilityService() {
             return false
         }
         return false
+    }
+
+    private fun findTopPopupCandidateNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val rootBounds = Rect()
+        root.getBoundsInScreen(rootBounds)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Int.MAX_VALUE
+        fun walk(node: AccessibilityNodeInfo) {
+            val items = mutableListOf<TextItem>()
+            collectTextItems(node, items)
+            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
+            val joined = texts.joinToString(" ")
+            val hasStart = texts.any { it.contains("출발") }
+            val hasDestination = texts.any { it.contains("도착") }
+            val hasAnyCallValue = hasFare(items) || hasDistance(items) ||
+                joined.contains("분 운행") || joined.contains("분운행")
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
+            if (hasStart && hasDestination && hasAnyCallValue && !bounds.isEmpty &&
+                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
+                area > 0 && area < bestArea
+            ) {
+                best = node
+                bestArea = area
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                walk(child)
+            }
+        }
+        walk(root)
+        return best
+    }
+
+    private fun captureTopPopupDiagnostics(
+        popupNode: AccessibilityNodeInfo,
+        info: CallInfo?,
+        parseMessage: String
+    ) {
+        val popupBounds = Rect()
+        popupNode.getBoundsInScreen(popupBounds)
+        val tree = StringBuilder()
+        var nodeCount = 0
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (nodeCount >= 100 || tree.length >= 9000) return
+            nodeCount++
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val text = node.text?.toString().orEmpty().replace('\n', ' ').take(180)
+            val desc = node.contentDescription?.toString().orEmpty().replace('\n', ' ').take(180)
+            tree.append(
+                "NODE#" + nodeCount + " depth=" + depth +
+                    " class=" + node.className +
+                    " id=" + node.viewIdResourceName.orEmpty() +
+                    " text=[" + text + "] desc=[" + desc + "] bounds=" + bounds +
+                    " clickable=" + node.isClickable + " enabled=" + node.isEnabled +
+                    " actions=" + node.actionList + "\n"
+            )
+            for (i in 0 until node.childCount) {
+                if (nodeCount >= 100 || tree.length >= 9000) break
+                val child = node.getChild(i) ?: continue
+                walk(child, depth + 1)
+            }
+        }
+        walk(popupNode, 0)
+
+        val signature = (tree.toString() + "|" + popupBounds).hashCode().toString()
+        if (signature == lastPopupRawSignature) return
+        lastPopupRawSignature = signature
+
+        val rawItems = mutableListOf<TextItem>()
+        collectTextItems(popupNode, rawItems)
+        val rawText = rawItems.joinToString(" | ") { it.text }.take(2500)
+        val fingerprint = if (info != null) createFingerprint(info) else "POPUP_RAW_" + signature
+        val origin = info?.origin.orEmpty()
+        val destination = info?.destination.orEmpty()
+        val fare = info?.fare
+
+        appendAutomationReport(
+            "POPUP_RAW_CAPTURE", origin, destination, fare,
+            info?.decision ?: "팝업 후보 - 판정 불가",
+            "parse=" + parseMessage + "; popupBounds=" + popupBounds +
+                "; nodeCount=" + nodeCount + "; rawText=[" + rawText +
+                "]; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]",
+            fingerprint
+        )
+        appendAutomationReport(
+            if (info == null) "POPUP_PARSE_FAILED" else "POPUP_PARSE_SUCCEEDED",
+            origin, destination, fare,
+            info?.decision ?: "정보 인식 실패 - 자동 동작 보류",
+            "팝업 파싱 결과: " + parseMessage +
+                "; 텍스트노드수=" + rawItems.size +
+                "; 출발지=" + origin.ifBlank { "인식 안 됨" } +
+                "; 도착지=" + destination.ifBlank { "인식 안 됨" } +
+                "; 금액=" + (fare?.toString() ?: "인식 안 됨"),
+            fingerprint
+        )
+        if (info != null) {
+            appendAutomationReport(
+                "POPUP_DECISION_DETAIL", origin, destination, fare, info.decision,
+                "팝업 판정 완료. 최종 판정=" + info.decision + "; 원본 텍스트=[" + rawText + "]",
+                fingerprint
+            )
+        }
     }
 
     private fun findTopPopupNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
