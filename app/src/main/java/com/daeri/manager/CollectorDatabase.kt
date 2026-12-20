@@ -367,14 +367,44 @@ class CollectorDatabase(context: Context) :
         return db.insert("calls", null, values) != -1L
     }
 
-    fun getCallsForDate(date: String): List<CallRecord> {
-
-        val start = SimpleDateFormat(
+    // 대리운전 업무일은 당일 19:00부터 다음 날 05:00 직전까지다.
+    // 저장된 call_time 원본은 변경하지 않고 조회 기준만 업무일로 묶는다.
+    private fun getWorkDayBounds(date: String): Pair<Long, Long>? {
+        val parsed = SimpleDateFormat(
             "yyyy-MM-dd",
             Locale.KOREA
-        ).parse(date)?.time ?: return emptyList()
+        ).parse(date) ?: return null
 
-        val end = start + 24 * 60 * 60 * 1000L
+        val calendar = java.util.Calendar.getInstance().apply {
+            time = parsed
+            set(java.util.Calendar.HOUR_OF_DAY, 19)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val start = calendar.timeInMillis
+
+        calendar.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 5)
+        val end = calendar.timeInMillis
+
+        return start to end
+    }
+
+    // 현재 시각이 새벽 05:00 이전이면 전날 시작한 업무일로 표시한다.
+    fun getCurrentWorkDate(): String {
+        val calendar = java.util.Calendar.getInstance()
+        if (calendar.get(java.util.Calendar.HOUR_OF_DAY) < 5) {
+            calendar.add(java.util.Calendar.DAY_OF_MONTH, -1)
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(calendar.time)
+    }
+
+    fun getCallsForDate(date: String): List<CallRecord> {
+
+        val bounds = getWorkDayBounds(date) ?: return emptyList()
+        val start = bounds.first
+        val end = bounds.second
         val result = mutableListOf<CallRecord>()
 
         readableDatabase.query(
@@ -428,15 +458,13 @@ class CollectorDatabase(context: Context) :
         return result
     }
 
-    // 저장된 콜이 있는 날짜를 최신순으로 반환
+    // 19:00~다음 날 05:00 사이의 콜만 업무일별로 묶어 최신순 반환한다.
+    // 05:00~18:59 기록은 야간 업무 목록에 포함하지 않는다.
     fun getAvailableDates(): List<String> {
 
         val dates = linkedSetOf<String>()
-
-        val format = SimpleDateFormat(
-            "yyyy-MM-dd",
-            Locale.KOREA
-        )
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+        val calendar = java.util.Calendar.getInstance()
 
         readableDatabase.rawQuery(
             "SELECT call_time FROM calls ORDER BY call_time DESC",
@@ -445,7 +473,15 @@ class CollectorDatabase(context: Context) :
 
             while (cursor.moveToNext()) {
                 val callTime = cursor.getLong(0)
-                dates.add(format.format(Date(callTime)))
+                calendar.timeInMillis = callTime
+                val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
+
+                if (hour >= 19) {
+                    dates.add(format.format(calendar.time))
+                } else if (hour < 5) {
+                    calendar.add(java.util.Calendar.DAY_OF_MONTH, -1)
+                    dates.add(format.format(calendar.time))
+                }
             }
         }
 
