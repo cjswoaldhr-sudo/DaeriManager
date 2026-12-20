@@ -449,6 +449,10 @@ class CollectorActivity : Activity() {
 
         // 수집 진단 로그: 화면 맨 아래, 기본 접힘
         val logCard = createCard()
+        val logContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
         val logHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -488,10 +492,6 @@ class CollectorActivity : Activity() {
         logHeader.addView(clearLogsButton)
         logCard.addView(logHeader)
 
-        val logContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
         val logDescription = createText(
             "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 60건까지 표시됩니다.",
             11f,
