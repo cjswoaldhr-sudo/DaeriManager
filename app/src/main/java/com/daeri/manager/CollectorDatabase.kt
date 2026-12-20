@@ -475,6 +475,37 @@ class CollectorDatabase(context: Context) :
         )
     }
 
+    fun getRecentPopupLogs(limit: Int = 100): List<CollectorLog> {
+        val result = mutableListOf<CollectorLog>()
+        readableDatabase.rawQuery(
+            "SELECT id, log_time, level, stage, message " +
+                    "FROM collector_logs WHERE stage = '팝업진단' " +
+                    "ORDER BY id DESC LIMIT ?",
+            arrayOf(limit.coerceIn(1, 500).toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    CollectorLog(
+                        id = cursor.getLong(0),
+                        logTime = cursor.getLong(1),
+                        level = cursor.getString(2) ?: "INFO",
+                        stage = cursor.getString(3) ?: "",
+                        message = cursor.getString(4) ?: ""
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun clearPopupLogs() {
+        writableDatabase.delete(
+            "collector_logs",
+            "stage = ?",
+            arrayOf("팝업진단")
+        )
+    }
+
     fun getRecentCollectorLogs(limit: Int = 100): List<CollectorLog> {
         val result = mutableListOf<CollectorLog>()
         readableDatabase.rawQuery(
