@@ -1178,6 +1178,18 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = android.view.View.GONE
         }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(diagnosticsContent)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(220)
+            ).apply {
+                visibility = android.view.View.GONE
+            }
+        }
+
         title.setOnClickListener {
             todayDiagnosticsExpanded = !todayDiagnosticsExpanded
             diagnosticsContent.visibility =
@@ -1193,18 +1205,6 @@ class MainActivity : AppCompatActivity() {
                 "오늘 자동수락 진단 로그  ▴"
             } else {
                 "오늘 자동수락 진단 로그  ▾"
-            }
-        }
-
-        val scroll = ScrollView(this).apply {
-            isFillViewport = false
-            isVerticalScrollBarEnabled = true
-            addView(diagnosticsContent)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(220)
-            ).apply {
-                visibility = android.view.View.GONE
             }
         }
 
