@@ -1583,9 +1583,10 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 콜수집기와 자동수락 화면이 동일한 팝업 로그 목록을 보도록 공용 DB에 저장.
         try {
+            // 공통 접근성 트리 진단과 구분해 파서 결과는 별도 단계로 보존한다.
             popupDiagnosticsDatabase.addCollectorLog(
                 if (info == null) "WARN" else "INFO",
-                "팝업진단",
+                "팝업파싱",
                 popupDiagnosticMessage
             )
         } catch (e: Exception) {
