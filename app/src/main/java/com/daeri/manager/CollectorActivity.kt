@@ -970,7 +970,7 @@ class CollectorActivity : Activity() {
                         log.message
                     )
                     writer.write(row.joinToString(",") { csv(it) })
-                writer.write("\r\n")
+                    writer.write("\r\n")
                 }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
             Toast.makeText(this, "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
