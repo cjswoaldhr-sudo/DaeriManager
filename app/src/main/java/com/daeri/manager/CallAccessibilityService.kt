@@ -1373,6 +1373,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
+            lineTo(x.toFloat(), y.toFloat())
         }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 80L))
