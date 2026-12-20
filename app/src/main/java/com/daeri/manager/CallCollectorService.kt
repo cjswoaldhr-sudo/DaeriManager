@@ -1100,12 +1100,18 @@ class CallCollectorService : AccessibilityService() {
             val root = rootInActiveWindow
 
             if (root == null) {
+                collectorLog("WARN", "화면확인", "접근성 화면 정보(rootInActiveWindow)를 가져오지 못함")
                 Log.w(TAG, "화면 정보를 가져오지 못함: 재시도")
                 handler.postDelayed(this, RETRY_INTERVAL)
                 return
             }
 
             if (root.packageName?.toString() != TARGET_PACKAGE) {
+                collectorLog(
+                    "WARN",
+                    "화면확인",
+                    "카카오 드라이버 화면이 아님: ${root.packageName ?: "패키지 정보 없음"}"
+                )
                 Log.w(TAG, "카카오 화면이 아님: 재시도")
                 handler.postDelayed(this, RETRY_INTERVAL)
                 return
@@ -1273,6 +1279,12 @@ class CallCollectorService : AccessibilityService() {
                             if (!dispatched) {
                                 refreshGestureInProgress = false
 
+                                collectorLog(
+                                    "ERROR",
+                                    "새로고침",
+                                    "새로고침 버튼 탐색 또는 터치 요청 실패: " +
+                                            "${refreshClickCount + 1}/$REFRESH_COUNT"
+                                )
                                 Log.w(
                                     TAG,
                                     "새로고침 버튼을 찾지 못했거나 터치 요청 실패: " +
@@ -1319,6 +1331,7 @@ class CallCollectorService : AccessibilityService() {
                         val scrollNode = findVerticalScrollableNode(root)
 
                         if (scrollNode == null) {
+                            collectorLog("WARN", "스크롤", "아래로 이동할 스크롤 목록을 찾지 못함")
                             Log.w(TAG, "스크롤 목록을 찾지 못했습니다.")
                             startScrollUp()
                             return
