@@ -3044,7 +3044,7 @@ class CallAccessibilityService : AccessibilityService() {
                 value.contains("제휴") || value.contains("경유") ||
                 value.contains("추천가") || value.contains("콜밭도착") ||
                 value.contains("실제수익") || value.contains("현금") ||
-                value.contains("카드") || value.contains("확정") ||
+                value.contains("카드") || value.contains("확정")
         }
 
         val destinationLabel = items.firstOrNull { item ->
