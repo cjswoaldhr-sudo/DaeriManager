@@ -79,8 +79,7 @@ class CallAccessibilityService : AccessibilityService() {
     private data class RuleSelection(
         val rule: LongDistanceRule? = null,
         val priority: Int = 0,
-        val conflict: String? = null,
-        val isFallback: Boolean = false
+        val conflict: String? = null
     )
 
     private data class OriginDistanceRule(
@@ -2723,8 +2722,7 @@ class CallAccessibilityService : AccessibilityService() {
             val fallback = rules.firstOrNull { it.destination.isBlank() }
             return RuleSelection(
                 rule = fallback,
-                priority = 0,
-                isFallback = fallback != null
+                priority = 0
             )
         }
 
