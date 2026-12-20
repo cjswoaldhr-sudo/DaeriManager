@@ -72,8 +72,16 @@ class MainActivity : AppCompatActivity() {
     private data class DestinationViews(
         val row: LinearLayout,
         val enabled: CheckBox,
+        val priority: Button,
         val destination: EditText,
         val price: EditText
+    )
+
+    private data class SavedDestination(
+        val destination: String,
+        val price: String,
+        val enabled: Boolean,
+        val priority: Int
     )
 
     private data class GroupViews(
@@ -1595,8 +1603,10 @@ class MainActivity : AppCompatActivity() {
 [규칙을 고르는 방법]
 • 출발지별 규칙(목적지까지 일치)이 기본 규칙보다 먼저입니다.
 • 출발지별 규칙이 맞아도 목적지가 다르면 기본 규칙으로 넘어갑니다.
-• 목적지가 여러 규칙과 동시에 맞으면
-  최소 금액이 가장 높은 규칙을 적용합니다.
+• 분류 2는 개별 목적지 규칙, 분류 1은 시·읍 단위 기본 규칙입니다.
+• 분류 2가 하나라도 맞으면 분류 1은 적용하지 않습니다.
+• 분류 2가 여러 줄 동시에 맞으면 충돌로 제외합니다.
+• 분류 1끼리 여러 줄 맞으면 더 구체적인 키워드를 적용합니다.
 • 목적지 공란 규칙은 구체적으로 맞는 규칙이 없을 때만 사용합니다.
 • 어떤 규칙에도 안 맞는 주소는 자동 제외됩니다.
 
@@ -1841,7 +1851,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
         val saved = preferences.getString("longDistanceRules", "[]") ?: "[]"
         val groupedRules =
-            linkedMapOf<String, MutableList<Triple<String, String, Boolean>>>()
+            linkedMapOf<String, MutableList<SavedDestination>>()
 
         try {
             val array = JSONArray(saved)
@@ -1852,11 +1862,14 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                 val destination = item.optString("destination", "")
                 val price = cleanNumber(item.optString("price", ""))
                 val enabled = item.optBoolean("enabled", true)
+                val priority = item.optInt("priority", 2).let {
+                    if (it == 1 || it == 2) it else 2
+                }
 
                 if (destination.isBlank() && price.isBlank()) continue
 
                 groupedRules.getOrPut(origin) { mutableListOf() }
-                    .add(Triple(destination, price, enabled))
+                    .add(SavedDestination(destination, price, enabled, priority))
             }
         } catch (e: Exception) {
             android.util.Log.e("DaeriManager", "조건 설정 읽기 실패", e)
@@ -1878,7 +1891,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
                 if (destinations.isNotEmpty()) {
                     groupedRules[""] = destinations.map {
-                        Triple(it, oldPrice, true)
+                        SavedDestination(it, oldPrice, true, 2)
                     }.toMutableList()
                 }
             }
@@ -1906,7 +1919,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
     private fun addGroup(
         savedOrigin: String,
-        savedDestinations: List<Triple<String, String, Boolean>>,
+        savedDestinations: List<SavedDestination>,
         savedDistanceKm: String = DEFAULT_ACCEPTANCE_DISTANCE
     ) {
         val groupContainer = LinearLayout(this).apply {
@@ -2065,8 +2078,14 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         if (savedDestinations.isEmpty()) {
             addDestination(group, "", "")
         } else {
-            savedDestinations.forEach { (destination, price, enabled) ->
-                addDestination(group, destination, price, enabled)
+            savedDestinations.forEach { saved ->
+                addDestination(
+                    group,
+                    saved.destination,
+                    saved.price,
+                    saved.enabled,
+                    saved.priority
+                )
             }
         }
 
@@ -2128,7 +2147,8 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         group: GroupViews,
         savedDestination: String,
         savedPrice: String,
-        savedEnabled: Boolean = true
+        savedEnabled: Boolean = true,
+        savedPriority: Int = 2
     ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2148,6 +2168,15 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             )
             setPadding(0, 0, dp(2), 0)
             contentDescription = "목적지 활성화"
+        }
+
+        val priorityButton = Button(this).apply {
+            text = if (savedPriority == 1) "1" else "2"
+            textSize = 13f
+            minWidth = 0
+            minHeight = dp(42)
+            setPadding(0, 0, 0, 0)
+            contentDescription = "규칙 분류 전환: 1은 기본, 2는 개별"
         }
 
         val destinationInput = createInput("도착지 (비우면 전체)", savedDestination)
@@ -2198,7 +2227,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             minWidth = dp(48)
         }
 
-        row.addView(enabledCheckBox, LinearLayout.LayoutParams(dp(38), dp(48)))
+        row.addView(enabledCheckBox, LinearLayout.LayoutParams(dp(34), dp(48)))
+        row.addView(
+            priorityButton,
+            LinearLayout.LayoutParams(dp(32), dp(42)).apply {
+                marginEnd = dp(4)
+            }
+        )
 
         row.addView(
             destinationInput,
@@ -2231,7 +2266,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         group.destinationsContainer.addView(row)
 
         val destinationViews = DestinationViews(
-            row, enabledCheckBox, destinationInput, priceInput
+            row, enabledCheckBox, priorityButton, destinationInput, priceInput
         )
 
         group.destinations.add(destinationViews)
@@ -2240,6 +2275,17 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         priceInput.addTextChangedListener(createWatcher())
 
         enabledCheckBox.setOnCheckedChangeListener { _, _ ->
+            saveTextSettings()
+        }
+
+        priorityButton.setOnClickListener {
+            priorityButton.text = if (priorityButton.text.toString() == "1") "2" else "1"
+            priorityButton.contentDescription =
+                if (priorityButton.text.toString() == "1") {
+                    "기본 규칙 1"
+                } else {
+                    "개별 규칙 2"
+                }
             saveTextSettings()
         }
 
@@ -2618,6 +2664,10 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                     put("destination", destinationText)
                     put("price", priceText)
                     put("enabled", destination.enabled.isChecked)
+                    put(
+                        "priority",
+                        destination.priority.text.toString().toIntOrNull() ?: 2
+                    )
                 })
             }
         }
