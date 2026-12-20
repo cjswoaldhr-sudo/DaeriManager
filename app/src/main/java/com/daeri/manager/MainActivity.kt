@@ -1126,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
     // --------------------------------------------------
 
     private fun addPopupDiagnosticsSection(parent: ViewGroup, insertIndex: Int) {
-        popupDiagnosticsExpanded = true
+        popupDiagnosticsExpanded = false
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -1142,10 +1142,12 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "상단 팝업 진단"
-            textSize = 14f
-            setTextColor(0xFF26374A.toInt())
+            text = "상단 팝업 진단 로그  ▾"
+            textSize = 12f
+            setTextColor(0xFF68778C.toInt())
             setTypeface(null, android.graphics.Typeface.BOLD)
+            isClickable = true
+            setPadding(0, dp(4), 0, dp(4))
         }
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
@@ -1159,6 +1161,26 @@ class MainActivity : AppCompatActivity() {
         }
         header.addView(refreshButton)
 
+        val clearButton = Button(this).apply {
+            text = "로그 비우기"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("상단 팝업 진단 로그 비우기")
+                    .setMessage("상단 팝업 진단 로그만 삭제할까요? 콜 데이터와 오늘 자동수락 진단 로그는 유지됩니다.")
+                    .setPositiveButton("삭제") { _, _ ->
+                        collectorDatabase.clearPopupLogs()
+                        refreshPopupDiagnostics()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
+        header.addView(clearButton)
+
         val exportButton = Button(this).apply {
             text = "CSV 내보내기"
             textSize = 10f
@@ -1170,32 +1192,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         header.addView(exportButton)
-
-        val clearButton = Button(this).apply {
-            text = "로그 비우기"
-            textSize = 10f
-            minHeight = dp(32)
-            minimumHeight = dp(32)
-            setPadding(dp(6), 0, dp(6), 0)
-            setOnClickListener {
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("팝업 진단 로그 비우기")
-                    .setMessage("팝업 전용 로그만 삭제할까요? 콜 수집 기록과 자동수락 로그는 삭제되지 않습니다.")
-                    .setPositiveButton("삭제") { _, _ ->
-                        collectorDatabase.clearPopupLogs()
-                        refreshPopupDiagnostics()
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
-            }
-        }
-        header.addView(clearButton)
         card.addView(header)
 
         val summary = TextView(this).apply {
             textSize = 11f
             setTextColor(0xFF68778C.toInt())
             setPadding(0, dp(5), 0, dp(5))
+            visibility = android.view.View.GONE
         }
         popupDiagnosticsSummary = summary
         card.addView(summary)
@@ -1213,22 +1216,20 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(280)
             )
-            visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            visibility = android.view.View.GONE
         }
         card.addView(scroll)
 
-        val toggle = TextView(this).apply {
-            text = "팝업 로그 접기 ▴"
-            textSize = 11f
-            setTextColor(0xFF246BCE.toInt())
-            setPadding(0, dp(5), 0, 0)
-            setOnClickListener {
-                popupDiagnosticsExpanded = !popupDiagnosticsExpanded
-                scroll.visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
-                text = if (popupDiagnosticsExpanded) "팝업 로그 접기 ▴" else "팝업 로그 펼치기 ▾"
+        title.setOnClickListener {
+            popupDiagnosticsExpanded = !popupDiagnosticsExpanded
+            summary.visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            scroll.visibility = if (popupDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            title.text = if (popupDiagnosticsExpanded) {
+                "상단 팝업 진단 로그  ▴"
+            } else {
+                "상단 팝업 진단 로그  ▾"
             }
         }
-        card.addView(toggle)
 
         parent.addView(
             card,
