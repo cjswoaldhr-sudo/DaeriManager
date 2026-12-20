@@ -403,7 +403,26 @@ class CallAccessibilityService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) return
 
-        val root = rootInActiveWindow ?: return
+        // 자동수락이 켜져 있을 때마다 공용 진단기로 이벤트/활성창/전체 접근성창을 같은 기준으로 수집한다.
+        val diagnosticRoot = rootInActiveWindow
+        if (automationEnabled) {
+            try {
+                val diagnostic = PopupAccessibilityDiagnostics.capture(
+                    this, event, diagnosticRoot, "자동수락"
+                )
+                if (!diagnostic.isNullOrBlank()) {
+                    popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_RESULT, "자동수락 공용 팝업 진단 실패: ${e.message}", e)
+                try {
+                    popupDiagnosticsDatabase.addCollectorLog(
+                        "ERROR", "팝업진단", "수집경로=자동수락; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+        val root = diagnosticRoot ?: return
 
         updateCurrentOrigin(root)
 
