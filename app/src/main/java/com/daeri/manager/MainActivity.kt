@@ -1277,11 +1277,15 @@ class MainActivity : AppCompatActivity() {
             }
 
             val lines = mutableListOf(
-                listOf("시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                listOf("날짜", "시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
                     .joinToString(",") { csv(it) }
             )
             val dateFormat = java.text.SimpleDateFormat(
-                "yyyy-MM-dd HH:mm:ss.SSS",
+                "yyyy-MM-dd",
+                java.util.Locale.KOREA
+            )
+            val timeFormat = java.text.SimpleDateFormat(
+                "HH:mm:ss.SSS",
                 java.util.Locale.KOREA
             )
 
@@ -1291,7 +1295,9 @@ class MainActivity : AppCompatActivity() {
                 val timestamp = item.optLong("time", 0L)
                 if (timestamp < startOfToday || timestamp >= endOfToday) continue
 
-                val time = dateFormat.format(java.util.Date(timestamp))
+                val eventDate = java.util.Date(timestamp)
+                val date = dateFormat.format(eventDate)
+                val time = timeFormat.format(eventDate)
                 val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
                 val stage = stageName(item.optString("stage"))
                 val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
@@ -1301,7 +1307,7 @@ class MainActivity : AppCompatActivity() {
                 val detail = item.optString("detail")
 
                 lines.add(
-                    listOf(time, strategy, stage, origin, destination, fare, decision, detail)
+                    listOf(date, time, strategy, stage, origin, destination, fare, decision, detail)
                         .joinToString(",") { csv(it) }
                 )
                 exportedCount++
