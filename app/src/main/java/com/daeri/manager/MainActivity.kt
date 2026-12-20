@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var todayDiagnosticsList: LinearLayout? = null
     private var todayDiagnosticsExpanded = false
 
-    // 상단 팝업 전용 진단 로그 영역
+    // 상단 팝업 진단 로그 영역
     private var popupDiagnosticsSummary: TextView? = null
     private var popupDiagnosticsList: LinearLayout? = null
     private var popupDiagnosticsExpanded = true
@@ -1122,7 +1122,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // --------------------------------------------------
-    // 상단 팝업 전용 진단 로그
+    // 상단 팝업 진단 로그
     // --------------------------------------------------
 
     private fun addPopupDiagnosticsSection(parent: ViewGroup, insertIndex: Int) {
