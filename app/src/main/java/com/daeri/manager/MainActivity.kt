@@ -1103,6 +1103,7 @@ class MainActivity : AppCompatActivity() {
         parent: ViewGroup,
         insertIndex: Int
     ) {
+        todayDiagnosticsExpanded = false
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -1300,18 +1301,18 @@ class MainActivity : AppCompatActivity() {
                 text = buildString {
                     append("[$time] $strategy · ${stageName(stage)}")
                     if (origin.isNotBlank() || destination.isNotBlank()) {
-                        append("\\n")
+                        append("\n")
                         append(origin.ifBlank { "출발지 미확인" })
                         append(" → ")
                         append(destination.ifBlank { "도착지 미확인" })
                         append(fare)
                     }
                     if (decision.isNotBlank()) {
-                        append("\\n판정: ")
+                        append("\n판정: ")
                         append(decision)
                     }
                     if (detail.isNotBlank()) {
-                        append("\\n")
+                        append("\n")
                         append(detail)
                     }
                 }
