@@ -1060,8 +1060,16 @@ class CallCollectorService : AccessibilityService() {
         )
 
         val result = candidates.firstOrNull()?.text
+            ?.lines()
+            ?.map { it.trim() }
+            ?.firstOrNull { line ->
+                line.isNotBlank() &&
+                        !line.contains("운행") &&
+                        !line.matches(Regex("약?\\s*\\d+분.*")) &&
+                        !line.contains("실제수익") &&
+                        !line.contains("실제 수익")
+            }
             ?.replace(Regex("^[♥♡❤\\s]+"), "")
-            ?.replace("\n", " ")
             ?.trim()
             .orEmpty()
 
