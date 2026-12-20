@@ -1272,7 +1272,7 @@ class CallAccessibilityService : AccessibilityService() {
                 return true
             }
 
-            val dispatched = clickPopupClose(popupNode, bounds, info, fingerprint)
+            val dispatched = clickPopupClose(bounds, info, fingerprint)
             if (dispatched) {
                 lastPopupActionFingerprint = fingerprint
                 popupActionInProgress = true
@@ -1356,7 +1356,6 @@ class CallAccessibilityService : AccessibilityService() {
      * 팝업 전체나 부모 노드는 클릭하지 않으며, 터치 후 동일 팝업이 사라졌는지 확인한 경우에만 성공 처리한다.
      */
     private fun clickPopupClose(
-        popup: AccessibilityNodeInfo,
         popupBounds: Rect,
         info: CallInfo,
         fingerprint: String
@@ -2829,7 +2828,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     private fun hasFare(items: List<TextItem>): Boolean {
         return items.any {
-            Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""")
+            Regex("""^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$""", RegexOption.IGNORE_CASE)
                 .matches(it.text.trim())
         }
     }
