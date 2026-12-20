@@ -27,6 +27,7 @@ class CollectorActivity : Activity() {
     private lateinit var summaryText: TextView
     private lateinit var toggleButton: Button
     private lateinit var dateListContainer: LinearLayout
+    private lateinit var logListContainer: LinearLayout
 
     private val expandedDates = mutableSetOf<String>()
     private var pendingExportDate: String? = null
@@ -378,6 +379,59 @@ class CollectorActivity : Activity() {
             }
         )
 
+        // 수집 진단 로그
+        val logCard = createCard()
+        val logHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logTitle = createText("수집 진단 로그", 18f, colorText, true)
+        logHeader.addView(
+            logTitle,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val clearLogsButton = createButton(
+            "로그 비우기",
+            Color.rgb(240, 242, 245),
+            colorSubText
+        ).apply {
+            textSize = 11f
+            minHeight = dp(38)
+        }
+        logHeader.addView(clearLogsButton)
+        logCard.addView(logHeader)
+        val logDescription = createText(
+            "상세 주소 수집 실패 이유와 수집 진행 상황이 최근 100건까지 표시됩니다.",
+            11f,
+            colorSubText
+        )
+        logDescription.setPadding(0, dp(5), 0, dp(10))
+        logCard.addView(logDescription)
+        logListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        logCard.addView(logListContainer)
+        clearLogsButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("진단 로그 비우기")
+                .setMessage("저장된 수집 진단 로그만 삭제할까요? 콜 데이터는 삭제되지 않습니다.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("비우기") { _, _ ->
+                    database.clearCollectorLogs()
+                    refreshLogs()
+                }
+                .show()
+        }
+        content.addView(
+            logCard,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(18)
+            }
+        )
+
         // 날짜별 수집 목록
         val listTitle = createText(
             "날짜별 수집 목록",
@@ -458,6 +512,7 @@ class CollectorActivity : Activity() {
         setContentView(root)
 
         refreshList()
+        refreshLogs()
         updateStatus()
     }
 
@@ -467,6 +522,7 @@ class CollectorActivity : Activity() {
         if (::database.isInitialized) {
             updateStatus()
             refreshList()
+            refreshLogs()
         }
     }
 
@@ -541,6 +597,41 @@ class CollectorActivity : Activity() {
         }
 
         refreshDateSections()
+        refreshLogs()
+    }
+
+    private fun refreshLogs() {
+        if (!::logListContainer.isInitialized) return
+        logListContainer.removeAllViews()
+
+        val logs = database.getRecentCollectorLogs(60)
+        if (logs.isEmpty()) {
+            val empty = createText(
+                "아직 기록된 로그가 없습니다. 수집을 시작하면 여기에 진행 상황이 표시됩니다.",
+                12f,
+                colorSubText
+            )
+            empty.setPadding(0, dp(8), 0, dp(8))
+            logListContainer.addView(empty)
+            return
+        }
+
+        val logTimeFormat = SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA)
+        for (entry in logs) {
+            val color = when (entry.level) {
+                "ERROR" -> Color.rgb(190, 55, 55)
+                "WARN" -> Color.rgb(180, 120, 35)
+                else -> colorText
+            }
+            val line = createText(
+                "[${logTimeFormat.format(Date(entry.logTime))}] [${entry.stage}] ${entry.message}",
+                11f,
+                color
+            )
+            line.setPadding(0, dp(5), 0, dp(5))
+            logListContainer.addView(line)
+            addDivider(logListContainer)
+        }
     }
 
     private fun refreshDateSections() {
@@ -735,6 +826,25 @@ class CollectorActivity : Activity() {
                     }
 
                     callCard.addView(routeText)
+
+                    if (call.detailDestination.isNotBlank()) {
+                        val detailDestinationText = createText(
+                            "상세 도착지: ${call.detailDestination}",
+                            13f,
+                            Color.rgb(35, 135, 85),
+                            true
+                        ).apply {
+                            setPadding(0, 0, 0, dp(6))
+                        }
+                        callCard.addView(detailDestinationText)
+                    } else if (!call.isAffiliate && call.detailStatus == 2) {
+                        val detailError = createText(
+                            "상세 주소 수집 실패: ${database.getDetailError(call.origin, call.destination, call.isAffiliate, call.hasWaypoint)}",
+                            11f,
+                            Color.rgb(190, 75, 55)
+                        )
+                        callCard.addView(detailError)
+                    }
 
                     val fareText = createText(
                         "${String.format("%,d", call.fare)}원",
