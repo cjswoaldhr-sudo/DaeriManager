@@ -508,7 +508,7 @@ class CollectorDatabase(context: Context) :
         writableDatabase.insert("collector_logs", null, values)
         writableDatabase.execSQL(
             "DELETE FROM collector_logs WHERE id NOT IN " +
-                    "(SELECT id FROM collector_logs ORDER BY id DESC LIMIT 500)"
+                    "(SELECT id FROM collector_logs ORDER BY id DESC LIMIT 2000)"
         )
     }
 
@@ -516,9 +516,9 @@ class CollectorDatabase(context: Context) :
         val result = mutableListOf<CollectorLog>()
         readableDatabase.rawQuery(
             "SELECT id, log_time, level, stage, message " +
-                    "FROM collector_logs WHERE stage = '팝업진단' " +
+                    "FROM collector_logs WHERE stage IN ('팝업진단', '팝업파싱') " +
                     "ORDER BY id DESC LIMIT ?",
-            arrayOf(limit.coerceIn(1, 500).toString())
+            arrayOf(limit.coerceIn(1, 2000).toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
                 result.add(
@@ -538,8 +538,8 @@ class CollectorDatabase(context: Context) :
     fun clearPopupLogs() {
         writableDatabase.delete(
             "collector_logs",
-            "stage = ?",
-            arrayOf("팝업진단")
+            "stage IN (?, ?)",
+            arrayOf("팝업진단", "팝업파싱")
         )
     }
 
