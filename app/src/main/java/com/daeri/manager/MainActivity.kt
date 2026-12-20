@@ -81,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var exportAutomationCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportTodayDiagnosticsCsvLauncher: ActivityResultLauncher<String>
     private lateinit var exportPopupDiagnosticsCsvLauncher: ActivityResultLauncher<String>
+    private lateinit var exportUnifiedDiagnosticsCsvLauncher: ActivityResultLauncher<String>
     private lateinit var importSettingsLauncher: ActivityResultLauncher<Array<String>>
 
     private data class DestinationViews(
@@ -356,6 +357,12 @@ class MainActivity : AppCompatActivity() {
             ActivityResultContracts.CreateDocument("text/csv")
         ) { uri ->
             if (uri != null) exportPopupDiagnosticsToCsv(uri)
+        }
+
+        exportUnifiedDiagnosticsCsvLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("text/csv")
+        ) { uri ->
+            if (uri != null) exportUnifiedDiagnosticsToCsv(uri)
         }
 
         importSettingsLauncher = registerForActivityResult(
@@ -1115,10 +1122,306 @@ class MainActivity : AppCompatActivity() {
         // 진단로그는 출발지 추가 버튼 바로 아래, 화면의 가장 마지막에 배치한다.
         (addGroupButton.parent as? ViewGroup)?.let { parent ->
             val insertIndex = parent.indexOfChild(addGroupButton) + 1
-            addTodayAutomationDiagnosticsSection(parent, insertIndex)
-            addPopupDiagnosticsSection(parent, insertIndex + 1)
+            addUnifiedDiagnosticsSection(parent, insertIndex)
         }
 
+    }
+
+    // --------------------------------------------------
+    // 통합 진단 로그: 자동화 보고서 + 상단 팝업 원본/파싱 로그
+    // --------------------------------------------------
+
+    private data class UnifiedDiagnosticRow(
+        val time: Long,
+        val source: String,
+        val level: String,
+        val stage: String,
+        val origin: String,
+        val destination: String,
+        val fare: String,
+        val decision: String,
+        val detail: String
+    )
+
+    private var unifiedDiagnosticsSummary: TextView? = null
+    private var unifiedDiagnosticsList: LinearLayout? = null
+    private var unifiedDiagnosticsExpanded = false
+
+    private fun getUnifiedDiagnosticRows(): List<UnifiedDiagnosticRow> {
+        val rows = mutableListOf<UnifiedDiagnosticRow>()
+
+        val reports = try {
+            JSONArray(preferences.getString("automationReports", "[]") ?: "[]")
+        } catch (_: Exception) {
+            JSONArray()
+        }
+
+        for (i in 0 until reports.length()) {
+            val item = reports.optJSONObject(i) ?: continue
+            rows.add(
+                UnifiedDiagnosticRow(
+                    time = item.optLong("time", 0L),
+                    source = "자동화",
+                    level = "INFO",
+                    stage = item.optString("stage"),
+                    origin = item.optString("origin").takeUnless { it == "null" }.orEmpty(),
+                    destination = item.optString("destination").takeUnless { it == "null" }.orEmpty(),
+                    fare = if (item.isNull("fare")) "" else item.optString("fare"),
+                    decision = item.optString("decision"),
+                    detail = item.optString("detail")
+                )
+            )
+        }
+
+        val popupLogs = try {
+            collectorDatabase.getRecentPopupLogs(2000)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        popupLogs.forEach { log ->
+            rows.add(
+                UnifiedDiagnosticRow(
+                    time = log.logTime,
+                    source = "팝업접근성",
+                    level = log.level,
+                    stage = log.stage,
+                    origin = "",
+                    destination = "",
+                    fare = "",
+                    decision = "",
+                    detail = log.message
+                )
+            )
+        }
+
+        return rows.sortedByDescending { it.time }
+    }
+
+    private fun addUnifiedDiagnosticsSection(parent: ViewGroup, insertIndex: Int) {
+        unifiedDiagnosticsExpanded = false
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFF7F9FC.toInt())
+                setStroke(dp(1), 0xFFB8C9E0.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "통합 진단 로그  ▾"
+            textSize = 12f
+            setTextColor(0xFF68778C.toInt())
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            isClickable = true
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val refreshButton = Button(this).apply {
+            text = "새로고침"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener { refreshUnifiedDiagnostics() }
+        }
+        header.addView(refreshButton)
+
+        val clearButton = Button(this).apply {
+            text = "로그 비우기"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("통합 진단 로그 비우기")
+                    .setMessage("오늘 자동화 진단 기록과 상단 팝업 원본/파싱 기록을 모두 삭제할까요? 콜 수집 데이터와 설정은 유지됩니다.")
+                    .setPositiveButton("삭제") { _, _ ->
+                        try {
+                            val raw = preferences.getString("automationReports", "[]") ?: "[]"
+                            val reports = JSONArray(raw)
+                            val calendar = java.util.Calendar.getInstance().apply {
+                                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                                set(java.util.Calendar.MINUTE, 0)
+                                set(java.util.Calendar.SECOND, 0)
+                                set(java.util.Calendar.MILLISECOND, 0)
+                            }
+                            val start = calendar.timeInMillis
+                            val end = start + 24L * 60L * 60L * 1000L
+                            val kept = JSONArray()
+                            for (i in 0 until reports.length()) {
+                                val item = reports.optJSONObject(i) ?: continue
+                                val time = item.optLong("time", 0L)
+                                if (time < start || time >= end) kept.put(item)
+                            }
+                            preferences.edit().putString("automationReports", kept.toString()).apply()
+                            collectorDatabase.clearPopupLogs()
+                            refreshUnifiedDiagnostics()
+                            Toast.makeText(this@MainActivity, "통합 진단 로그를 비웠습니다.", Toast.LENGTH_SHORT).show()
+                        } catch (e: Exception) {
+                            Toast.makeText(this@MainActivity, "로그 삭제 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
+        header.addView(clearButton)
+
+        val exportButton = Button(this).apply {
+            text = "CSV 내보내기"
+            textSize = 10f
+            minHeight = dp(32)
+            minimumHeight = dp(32)
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener {
+                exportUnifiedDiagnosticsCsvLauncher.launch("통합_진단로그.csv")
+            }
+        }
+        header.addView(exportButton)
+        card.addView(header)
+
+        val summary = TextView(this).apply {
+            textSize = 11f
+            setTextColor(0xFF68778C.toInt())
+            setPadding(0, dp(5), 0, dp(5))
+            visibility = android.view.View.GONE
+        }
+        unifiedDiagnosticsSummary = summary
+        card.addView(summary)
+
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        unifiedDiagnosticsList = list
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            isVerticalScrollBarEnabled = true
+            addView(list)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(280)
+            )
+            visibility = android.view.View.GONE
+        }
+        card.addView(scroll)
+
+        title.setOnClickListener {
+            unifiedDiagnosticsExpanded = !unifiedDiagnosticsExpanded
+            summary.visibility = if (unifiedDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            scroll.visibility = if (unifiedDiagnosticsExpanded) android.view.View.VISIBLE else android.view.View.GONE
+            title.text = if (unifiedDiagnosticsExpanded) "통합 진단 로그  ▴" else "통합 진단 로그  ▾"
+        }
+
+        parent.addView(
+            card,
+            insertIndex.coerceIn(0, parent.childCount),
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                bottomMargin = dp(8)
+            }
+        )
+        refreshUnifiedDiagnostics()
+    }
+
+    private fun refreshUnifiedDiagnostics() {
+        val summary = unifiedDiagnosticsSummary ?: return
+        val list = unifiedDiagnosticsList ?: return
+        val rows = getUnifiedDiagnosticRows()
+
+        val automationCount = rows.count { it.source == "자동화" }
+        val popupCount = rows.count { it.source == "팝업접근성" }
+        summary.text = "전체 ${rows.size}건 · 자동화 ${automationCount}건 · 팝업 원본/파싱 ${popupCount}건 · 최근 기록 100건 표시"
+
+        list.removeAllViews()
+        if (rows.isEmpty()) {
+            list.addView(TextView(this).apply {
+                text = "아직 진단 기록이 없습니다. 접근성 서비스를 켜고 카카오T대리 화면에서 테스트하세요."
+                textSize = 12f
+                setTextColor(0xFF8491A3.toInt())
+                setPadding(0, dp(12), 0, dp(12))
+            })
+            return
+        }
+
+        val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
+        rows.take(100).forEach { row ->
+            val item = TextView(this).apply {
+                text = buildString {
+                    append("[${timeFormat.format(java.util.Date(row.time))}] [${row.source}] ${row.stage}")
+                    if (row.origin.isNotBlank() || row.destination.isNotBlank()) {
+                        append("\n${row.origin.ifBlank { "출발지 미확인" }} → ${row.destination.ifBlank { "도착지 미확인" }}")
+                    }
+                    if (row.fare.isNotBlank()) append(" · ${row.fare}원")
+                    if (row.decision.isNotBlank()) append("\n판정: ${row.decision}")
+                    if (row.detail.isNotBlank()) append("\n${row.detail}")
+                }
+                textSize = 11f
+                setTextColor(if (row.level == "ERROR") 0xFFD04444.toInt() else 0xFF26374A.toInt())
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                setTextIsSelectable(true)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    setStroke(dp(1), 0xFFE6EAF0.toInt())
+                    cornerRadius = dp(7).toFloat()
+                }
+            }
+            list.addView(item, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6) })
+        }
+    }
+
+    private fun exportUnifiedDiagnosticsToCsv(uri: Uri) {
+        try {
+            val rows = getUnifiedDiagnosticRows().sortedBy { it.time }
+            fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+            val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+            val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
+            val lines = mutableListOf(
+                listOf("날짜", "시간", "로그종류", "수준", "단계", "출발지", "도착지", "금액(원)", "판정결과", "원본/세부내용")
+                    .joinToString(",") { csv(it) }
+            )
+            rows.forEach { row ->
+                val date = java.util.Date(row.time)
+                lines.add(
+                    listOf(
+                        dateFormat.format(date),
+                        timeFormat.format(date),
+                        row.source,
+                        row.level,
+                        row.stage,
+                        row.origin,
+                        row.destination,
+                        row.fare,
+                        row.decision,
+                        row.detail
+                    ).joinToString(",") { csv(it) }
+                )
+            }
+
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\uFEFF")
+                writer.write(lines.joinToString("\r\n"))
+            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
+
+            Toast.makeText(this, "통합 진단 로그 ${rows.size}건을 CSV 하나로 저장했습니다.", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "통합 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     // --------------------------------------------------
