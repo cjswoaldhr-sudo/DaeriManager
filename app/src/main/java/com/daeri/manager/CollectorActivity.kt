@@ -32,6 +32,7 @@ class CollectorActivity : Activity() {
 
     private val expandedDates = mutableSetOf<String>()
     private var pendingExportDate: String? = null
+    private var popupExportRequested = false
 
     private val prefs by lazy {
         getSharedPreferences("DaeriCollector", MODE_PRIVATE)
@@ -41,6 +42,7 @@ class CollectorActivity : Activity() {
         private const val COLLECT_ENABLED = "collectEnabled"
         private const val CYCLE_PAUSED = "cyclePaused"
         private const val CSV_REQUEST_CODE = 1001
+        private const val POPUP_CSV_REQUEST_CODE = 1002
     }
 
     // 데이터 조회 및 저장용 날짜 형식
@@ -481,6 +483,16 @@ class CollectorActivity : Activity() {
         logHeader.addView(refreshLogsButton)
         refreshLogsButton.setOnClickListener { refreshLogs() }
 
+        val exportPopupLogsButton = createButton(
+            "CSV 저장",
+            colorPrimary
+        ).apply {
+            textSize = 11f
+            minHeight = dp(38)
+        }
+        logHeader.addView(exportPopupLogsButton)
+        exportPopupLogsButton.setOnClickListener { exportPopupLogs() }
+
         val clearLogsButton = createButton(
             "팝업 로그 비우기",
             Color.rgb(240, 242, 245),
@@ -493,7 +505,7 @@ class CollectorActivity : Activity() {
         logCard.addView(logHeader)
 
         val logDescription = createText(
-            "상단 팝업 감지 여부, 크기, 인식된 내용만 표시합니다. 일반 콜 수집 로그는 여기서 제외됩니다.",
+            "콜수집과 자동수락 양쪽에서 감지한 상단 팝업 원본 정보가 같은 로그에 저장됩니다.",
             11f,
             colorSubText
         )
@@ -920,6 +932,53 @@ class CollectorActivity : Activity() {
         }
     }
 
+    private fun exportPopupLogs() {
+        val logs = database.getRecentPopupLogs(500)
+        if (logs.isEmpty()) {
+            Toast.makeText(this, "내보낼 팝업 진단 로그가 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        popupExportRequested = true
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "상단_팝업_진단로그.csv")
+        }
+        startActivityForResult(intent, POPUP_CSV_REQUEST_CODE)
+    }
+
+    private fun exportPopupLogsToCsv(uri: Uri) {
+        try {
+            val logs = database.getRecentPopupLogs(500)
+            fun csv(value: String): String =
+                "\\\"" + value.replace("\\\"", "\\\"\\\"") + "\\\""
+
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+            val preciseTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.KOREA)
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\\uFEFF")
+                writer.write(listOf("날짜", "시간", "수준", "단계", "원본 진단 내용").joinToString(",") { csv(it) })
+                writer.write("\\r\\n")
+                logs.asReversed().forEach { log ->
+                    val date = Date(log.logTime)
+                    val row = listOf(
+                        dateFormat.format(date),
+                        preciseTimeFormat.format(date),
+                        log.level,
+                        log.stage,
+                        log.message
+                    )
+                    writer.write(row.joinToString(",") { csv(it) })
+                    writer.write("\\r\\n")
+                }
+            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
+            Toast.makeText(this, "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "팝업 진단 로그 CSV 저장 실패: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun exportCsv(date: String) {
         val calls = database.getCallsForDate(date)
 
@@ -949,6 +1008,15 @@ class CollectorActivity : Activity() {
         data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == POPUP_CSV_REQUEST_CODE) {
+            popupExportRequested = false
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data
+                if (uri != null) exportPopupLogsToCsv(uri)
+            }
+            return
+        }
 
         if (requestCode == CSV_REQUEST_CODE && resultCode == RESULT_OK) {
             val uri: Uri = data?.data ?: return
