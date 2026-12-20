@@ -80,6 +80,7 @@ class CallCollectorService : AccessibilityService() {
 
     private var currentDetailCandidate: DetailCandidate? = null
     private var detailReturnWaitCount = 0
+    private var detailReadAttempts = 0
     private val attemptedDetailKeys = mutableSetOf<String>()
 
     private fun collectorLog(level: String, stage: String, message: String) {
@@ -944,6 +945,7 @@ class CallCollectorService : AccessibilityService() {
 
     private fun beginDetailCapture(candidate: DetailCandidate) {
         currentDetailCandidate = candidate
+        detailReadAttempts = 0
         attemptedDetailKeys.add(detailAttemptKey(candidate))
         database.updateDetailResult(
             candidate.origin,
@@ -1019,17 +1021,20 @@ class CallCollectorService : AccessibilityService() {
         val candidates = items.filter { item ->
             val value = item.text.trim()
             val verticalDistance = item.bounds.centerY() - arrivalLabel.bounds.centerY()
-            value.isNotBlank() &&
+            val addressLines = value.lines().map { it.trim() }.filter { line ->
+                line.isNotBlank() &&
+                        !line.contains("운행") &&
+                        !line.matches(Regex("약?\\s*\\d+분.*")) &&
+                        !line.contains("실제") &&
+                        !line.contains("수익")
+            }
+            addressLines.isNotEmpty() &&
                     value != "도착" &&
                     verticalDistance in -25..180 &&
                     item.bounds.centerX() >= arrivalLabel.bounds.left &&
-                    !value.contains("운행") &&
-                    !value.contains("실제") &&
-                    !value.contains("수익") &&
                     !value.contains("출발") &&
                     !value.contains("카드") &&
-                    !value.contains("확정") &&
-                    !value.matches(Regex(".*\\d+분.*"))
+                    !value.contains("확정")
         }.sortedWith(
             compareBy<TextItem> {
                 kotlin.math.abs(it.bounds.centerY() - arrivalLabel.bounds.centerY())
@@ -1099,7 +1104,18 @@ class CallCollectorService : AccessibilityService() {
                             return
                         }
 
+                        detailReadAttempts++
                         val detailDestination = readDetailDestination(root)
+                        if (detailDestination.isBlank() && detailReadAttempts < 4) {
+                            collectorLog(
+                                "WARN",
+                                "상세주소",
+                                "상세 화면 로딩 또는 텍스트 인식 대기. 재확인 ${detailReadAttempts}/3"
+                            )
+                            handler.postDelayed(this, 600L)
+                            return
+                        }
+
                         if (detailDestination.isNotBlank()) {
                             database.updateDetailResult(
                                 candidate.origin,
