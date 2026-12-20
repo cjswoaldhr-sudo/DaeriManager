@@ -126,9 +126,15 @@ internal object PopupAccessibilityDiagnostics {
                     " layer=" + window.layer + " pkg=" + pkg + " title=[" + title + "] bounds=" + bounds +
                     " active=" + window.isActive + " focused=" + window.isFocused + "\n")
                 if (root != null) {
-                    val tree = StringBuilder()
-                    dumpNode(root, 0, tree)
-                    output.append("WINDOW_TREE#" + index + " {\n").append(tree).append("}\n")
+                    if (pkg == TARGET_PACKAGE || pkg.isBlank()) {
+                        val tree = StringBuilder()
+                        dumpNode(root, 0, tree)
+                        output.append("WINDOW_TREE#" + index + " {\n").append(tree).append("}\n")
+                    } else {
+                        // 다른 앱/시스템 창은 목록 메타정보만 남기고 전체 노드 트리는 수집하지 않는다.
+                        // 카카오T대리 화면의 팝업 트리가 다른 앱 로그에 묻히는 것을 방지한다.
+                        output.append("WINDOW_TREE#" + index + " 생략=대상앱외창(pkg=" + pkg + ")\n")
+                    }
                 }
             }
         }
@@ -140,9 +146,14 @@ internal object PopupAccessibilityDiagnostics {
         }
         output.append(activeSummary).append("\n")
         if (activeRoot != null && (windows == null || windows.none { it.id == activeRoot.windowId })) {
-            val tree = StringBuilder()
-            dumpNode(activeRoot, 0, tree)
-            output.append("ACTIVE_ROOT_TREE {\n").append(tree).append("}\n")
+            val activePackage = clean(activeRoot.packageName)
+            if (activePackage == TARGET_PACKAGE || activePackage.isBlank()) {
+                val tree = StringBuilder()
+                dumpNode(activeRoot, 0, tree)
+                output.append("ACTIVE_ROOT_TREE {\n").append(tree).append("}\n")
+            } else {
+                output.append("ACTIVE_ROOT_TREE 생략=대상앱외창(pkg=" + activePackage + ")\n")
+            }
         }
         output.append("상단우측_X후보수=" + closeCandidates.size + "\n")
         closeCandidates.forEachIndexed { index, candidate ->
