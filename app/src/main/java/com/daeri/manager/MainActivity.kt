@@ -1872,32 +1872,18 @@ class MainActivity : AppCompatActivity() {
             fun stageName(stage: String): String = when (stage) {
                 "CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
-                "DETAIL_ENTER_CLICKED" -> "상세 진입 클릭"
+                "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
                 "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
-                "ACCEPT_CLICKED" -> "수락 버튼 클릭 성공"
-                "POPUP_ACCEPT_CLICKED" -> "상단 팝업 선택 클릭"
-                "POPUP_DETECTED" -> "상단 팝업 감지"
-                "POPUP_RAW_CAPTURE" -> "팝업 원본정보 수집"
-                "POPUP_PARSE_SUCCEEDED" -> "팝업 정보인식 성공"
-                                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
-                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-                "POPUP_DECISION_DETAIL" -> "팝업 판정 상세"
-                "POPUP_CLOSE_NODE_CLICK_SENT" -> "팝업 X 노드 클릭 전송"
-                "POPUP_CLOSE_NODE_NOT_FOUND" -> "팝업 X 노드 미발견"
-                "POPUP_CLOSE_NODE_INVALID" -> "팝업 X 노드 영역 오류"
-                "POPUP_CLOSE_COORDINATE_SENT" -> "팝업 X 좌표 터치 전송"
-                "POPUP_DISMISSED" -> "팝업 닫힘 확인"
-                "POPUP_CLOSE_STILL_VISIBLE" -> "팝업 닫힘 실패 - 그대로 남음"
-                "POPUP_CLOSE_CANCELLED" -> "팝업 X 터치 취소"
-                "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
-                "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
-                "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "ACCEPT_CLICKED" -> "수락 처리 성공"
+                "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
+                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
+                "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
+                "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
+                "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
                 "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
                 "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
-                "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
-                else -> stage.ifBlank { "기타 기록" }
+                else -> stage.ifBlank { "판정 기록" }
             }
 
             val lines = mutableListOf(
@@ -1987,19 +1973,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         val acceptedCount = todayItems.count {
-            it.optString("stage") == "ACCEPT_CLICKED"
+            it.optString("stage") == "ACCEPT_CLICKED" ||
+                it.optString("stage") == "POPUP_ACCEPT_CLICKED"
         }
         val timingCount = todayItems.count {
             it.optString("stage") == "CALL_TIMING"
         }
         val failureCount = todayItems.count {
-            it.optString("stage") == "DETAIL_TIMEOUT" ||
-                it.optString("stage") == "DETAIL_ENTER_FAILED"
+            it.optString("stage") in setOf(
+                "DETAIL_TIMEOUT", "DETAIL_ENTER_FAILED", "POPUP_SELECT_CLICK_FAILED",
+                "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED", "PARSE_INCOMPLETE"
+            )
         }
 
         summaryView.text =
             "오늘 기록 ${todayItems.size}건  ·  처리시간 ${timingCount}건  ·  " +
-            "수락 버튼 클릭 ${acceptedCount}건  ·  진입 실패/시간초과 ${failureCount}건"
+            "수락 처리 ${acceptedCount}건  ·  처리 실패/정보 인식 실패 ${failureCount}건"
 
         listView.removeAllViews()
         if (todayItems.isEmpty()) {
@@ -2014,30 +2003,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun stageName(stage: String): String = when (stage) {
-            "CALL_DECISION" -> "콜 판정"
-            "CALL_TIMING" -> "처리시간"
-            "DETAIL_ENTER_CLICKED" -> "상세 진입 클릭"
-            "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
-            "ACCEPT_CLICKED" -> "수락 버튼 클릭 성공"
-            "POPUP_ACCEPT_CLICKED" -> "상단 팝업 선택 클릭"
-            "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
-            "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
-            "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
-            "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-            "CANDIDATE_SELECTED" -> "최종 후보 선정"
-            "CANDIDATE_NOT_SELECTED" -> "다른 후보 우선 선택"
-            else -> stage.ifBlank { "기타 기록" }
-        }
-
-        val timeFormat = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA)
-        todayItems.asReversed().take(100).forEach { item ->
-            val time = timeFormat.format(java.util.Date(item.optLong("time")))
-            val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
-            val stage = item.optString("stage")
-            val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
-            val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
-            val fare = if (item.isNull("fare")) "" else {
-                " · ${"%,d".format(item.optInt("fare"))}원"
+                "CALL_DECISION" -> "콜 판정"
+                "CALL_TIMING" -> "처리시간"
+                "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
+                "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
+                "ACCEPT_CLICKED" -> "수락 처리 성공"
+                "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
+                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
+                "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
+                "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
+                "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
+                "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
+                "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
+                else -> stage.ifBlank { "판정 기록" }
             }
             val decision = item.optString("decision").trim()
             val detail = automationReportDisplayDetail(item).trim()
@@ -2236,24 +2215,18 @@ class MainActivity : AppCompatActivity() {
 
             fun stageName(stage: String): String = when (stage) {
                 "CALL_DECISION" -> "콜 판정"
+                "CALL_TIMING" -> "처리시간"
+                "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
+                "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
+                "ACCEPT_CLICKED" -> "수락 처리 성공"
+                "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
+                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "DETAIL_TIMEOUT" -> "상세 화면 시간초과"
+                "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
                 "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
                 "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
-                "DETAIL_ENTER_CLICKED" -> "상세 화면 진입 시도"
-                "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
-                "POPUP_ACCEPT_CLICKED" -> "팝업 선택 클릭 성공"
-                "POPUP_DETECTED" -> "상단 팝업 감지"
-                "POPUP_CLOSE_COORDINATE_SENT" -> "팝업 X 좌표 터치 전송"
-                "POPUP_DISMISSED" -> "팝업 닫힘 확인"
-                "POPUP_CLOSE_STILL_VISIBLE" -> "팝업 닫힘 실패 - 그대로 남음"
-                "POPUP_CLOSE_CANCELLED" -> "팝업 X 터치 취소"
-                "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
-                "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
-                "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
                 "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
                 "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-                "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
-                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
                 else -> stage.ifBlank { "판정 기록" }
             }
 
@@ -2367,24 +2340,18 @@ class MainActivity : AppCompatActivity() {
             val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
             val stage = when (item.optString("stage")) {
                 "CALL_DECISION" -> "콜 판정"
+                "CALL_TIMING" -> "처리시간"
                 "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
                 "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
                 "DETAIL_ENTER_CLICKED" -> "상세 화면 진입 시도"
                 "DETAIL_ENTER_FAILED" -> "상세 화면 진입 실패"
-                "POPUP_ACCEPT_CLICKED" -> "팝업 선택 클릭 성공"
-                "POPUP_DETECTED" -> "상단 팝업 감지"
-                "POPUP_CLOSE_COORDINATE_SENT" -> "팝업 X 좌표 터치 전송"
-                "POPUP_DISMISSED" -> "팝업 닫힘 확인"
-                "POPUP_CLOSE_STILL_VISIBLE" -> "팝업 닫힘 실패 - 그대로 남음"
-                "POPUP_CLOSE_CANCELLED" -> "팝업 X 터치 취소"
-                "POPUP_CLOSE_DISPATCH_FAILED" -> "팝업 X 터치 전달 실패"
-                "POPUP_CLOSE_VERIFY_UNAVAILABLE" -> "팝업 닫힘 확인 불가"
-                "POPUP_SELECT_CLICK_ATTEMPT" -> "팝업 선택 클릭 시도"
-                                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "POPUP_ACCEPT_CLICKED" -> "상단 콜 선택 성공"
+                "POPUP_SELECT_CLICK_FAILED" -> "콜 선택 클릭 실패"
+                "ACCEPT_CLICKED" -> "수락 처리 성공"
+                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
+                "PARSE_INCOMPLETE" -> "콜 정보 인식 불완전"
                 "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
                 "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
-                "ACCEPT_CLICKED" -> "수락 버튼 클릭 시도"
-                "DETAIL_TIMEOUT" -> "상세 화면 대기 시간 초과"
                 else -> item.optString("stage").ifBlank { "판정 기록" }
             }
 
