@@ -745,7 +745,10 @@ class CallCollectorService : AccessibilityService() {
         }
 
         findCandidate(root)
-        val popup = bestNode ?: return
+        val popup = bestNode ?: run {
+            lastPopupRawSignature = ""
+            return
+        }
 
         val popupBounds = Rect()
         popup.getBoundsInScreen(popupBounds)
@@ -1236,8 +1239,14 @@ class CallCollectorService : AccessibilityService() {
                 return
             }
 
-            // 수집 순환 중에도 상단 팝업 원본을 별도로 기록한다.
-            captureTopPopupDiagnostics(root)
+            // 콜 목록을 탐색하는 구간에서만 상단 팝업 원본을 별도로 기록한다.
+            if (
+                phase == CyclePhase.REFRESH ||
+                phase == CyclePhase.SCROLL_DOWN ||
+                phase == CyclePhase.SCROLL_UP
+            ) {
+                captureTopPopupDiagnostics(root)
+            }
 
             try {
                 when (phase) {
