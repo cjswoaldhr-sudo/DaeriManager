@@ -737,8 +737,8 @@ class CallCollectorService : AccessibilityService() {
             tree.append(
                 "NODE#" + nodeCount +
                     " depth=" + depth +
-                    " package=" + node.packageName.orEmpty() +
-                    " class=" + node.className.orEmpty() +
+                    " package=" + node.packageName?.toString().orEmpty() +
+                    " class=" + node.className?.toString().orEmpty() +
                     " id=" + node.viewIdResourceName.orEmpty() +
                     " text=[" + text + "]" +
                     " desc=[" + description + "]" +
