@@ -952,14 +952,14 @@ class CollectorActivity : Activity() {
         try {
             val logs = database.getRecentPopupLogs(500)
             fun csv(value: String): String =
-                "\\\"" + value.replace("\\\"", "\\\"\\\"") + "\\\""
+                "\"" + value.replace("\"", "\"\"") + "\""
 
             val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
             val preciseTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.KOREA)
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
-                writer.write("\\uFEFF")
+                writer.write("\uFEFF")
                 writer.write(listOf("날짜", "시간", "수준", "단계", "원본 진단 내용").joinToString(",") { csv(it) })
-                writer.write("\\r\\n")
+                writer.write("\r\n")
                 logs.asReversed().forEach { log ->
                     val date = Date(log.logTime)
                     val row = listOf(
@@ -970,7 +970,7 @@ class CollectorActivity : Activity() {
                         log.message
                     )
                     writer.write(row.joinToString(",") { csv(it) })
-                    writer.write("\\r\\n")
+                writer.write("\r\n")
                 }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
             Toast.makeText(this, "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
