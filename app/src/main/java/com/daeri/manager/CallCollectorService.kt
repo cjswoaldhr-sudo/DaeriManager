@@ -174,17 +174,22 @@ class CallCollectorService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
         ) return
 
-        // 자동수집 순환 중 화면 변경 이벤트마다 팝업 원본을 추가 확인한다.
-        // 동일 화면은 아래 signature 중복 방지로 한 번만 저장한다.
-        if (
-            phase == CyclePhase.REFRESH ||
-            phase == CyclePhase.SCROLL_DOWN ||
-            phase == CyclePhase.SCROLL_UP
-        ) {
-            val eventRoot = rootInActiveWindow
-            if (eventRoot != null && eventRoot.packageName?.toString() == TARGET_PACKAGE) {
-                captureTopPopupDiagnostics(eventRoot)
+        // 콜수집기에서도 자동수락과 완전히 같은 진단기를 사용한다.
+        // 상세 화면을 읽는 중 발생한 이벤트도 제외하지 않고 같은 형식으로 기록한다.
+        val eventRoot = rootInActiveWindow
+        try {
+            val diagnostic = PopupAccessibilityDiagnostics.capture(
+                this, event, eventRoot, "콜수집기-상세콜카드"
+            )
+            if (!diagnostic.isNullOrBlank()) {
+                collectorLog("INFO", "팝업진단", diagnostic)
             }
+        } catch (e: Exception) {
+            collectorLog(
+                "ERROR",
+                "팝업진단",
+                "수집경로=콜수집기-상세콜카드; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+            )
         }
 
         // 접근성 이벤트에서는 수집을 직접 실행하지 않는다.
@@ -1273,15 +1278,6 @@ class CallCollectorService : AccessibilityService() {
                 Log.w(TAG, "카카오 화면이 아님: 재시도")
                 handler.postDelayed(this, RETRY_INTERVAL)
                 return
-            }
-
-            // 콜 목록을 탐색하는 구간에서만 상단 팝업 원본을 별도로 기록한다.
-            if (
-                phase == CyclePhase.REFRESH ||
-                phase == CyclePhase.SCROLL_DOWN ||
-                phase == CyclePhase.SCROLL_UP
-            ) {
-                captureTopPopupDiagnostics(root)
             }
 
             try {
