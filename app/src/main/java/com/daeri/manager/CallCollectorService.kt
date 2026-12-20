@@ -754,7 +754,7 @@ class CallCollectorService : AccessibilityService() {
                 collectorLog(
                     "INFO",
                     "팝업진단",
-                    "팝업 인지=아니오; 내용=접근성 화면에서 팝업 후보 문구를 찾지 못함; " +
+                    "팝업 후보=미감지; 내용=접근성 화면에서 팝업 후보 문구를 찾지 못함; " +
                             "팝업 크기=확인불가; 화면 구분=팝업 영역 미확인"
                 )
             }
@@ -783,7 +783,7 @@ class CallCollectorService : AccessibilityService() {
         val popupSize = if (fillsMostScreen) {
             "확인불가(화면전체영역으로 잡힘)"
         } else {
-            "가로=${popupBounds.width()}px, 세로=${popupBounds.height()}px"
+            "위치=(${popupBounds.left},${popupBounds.top}), 가로=${popupBounds.width()}px, 세로=${popupBounds.height()}px"
         }
         val areaDescription = if (fillsMostScreen) {
             "팝업과 하단목록 분리 실패"
@@ -806,7 +806,7 @@ class CallCollectorService : AccessibilityService() {
         ) "기본항목문구 확인" else "내용 일부/전체 인식 실패"
 
         val message =
-            "팝업 인지=예; 팝업 크기=$popupSize; 화면 구분=$areaDescription; " +
+            "팝업 후보=감지; 팝업 크기=$popupSize; 화면 구분=$areaDescription; " +
                     "내용인식=$contentStatus; 출발표시=${if (hasStartLabel) "있음" else "없음"}; " +
                     "도착표시=${if (hasDestinationLabel) "있음" else "없음"}; " +
                     "금액=${fares.ifEmpty { listOf("인식실패") }}; " +
