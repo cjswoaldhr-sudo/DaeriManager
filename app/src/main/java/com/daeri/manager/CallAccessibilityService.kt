@@ -1272,7 +1272,7 @@ class CallAccessibilityService : AccessibilityService() {
                 return true
             }
 
-            val dispatched = clickPopupClose(bounds, info, fingerprint)
+            val dispatched = clickPopupClose(rootBounds, info, fingerprint)
             if (dispatched) {
                 lastPopupActionFingerprint = fingerprint
                 popupActionInProgress = true
@@ -1355,21 +1355,24 @@ class CallAccessibilityService : AccessibilityService() {
      * 스크린샷에서 확인한 팝업 우측 상단 X 위치를 팝업 bounds 비율로 계산해 직접 터치한다.
      * 팝업 전체나 부모 노드는 클릭하지 않으며, 터치 후 동일 팝업이 사라졌는지 확인한 경우에만 성공 처리한다.
      */
+    /**
+     * 상단 팝업 X는 콜 정보 노드의 bounds가 아니라 화면 기준 위치로 터치한다.
+     * 제공된 전체 화면 스크린샷(945x2048)에서 X 중심은 화면 너비의 약 79.2%,
+     * 앱 콘텐츠 상단 기준 높이의 약 10.7% 지점이다.
+     */
     private fun clickPopupClose(
-        popupBounds: Rect,
+        screenBounds: Rect,
         info: CallInfo,
         fingerprint: String
     ): Boolean {
-        if (popupBounds.isEmpty || popupBounds.width() < 100 || popupBounds.height() < 80) {
-            Log.w(TAG_ACTION, "팝업 X 터치 보류: 팝업 영역이 비정상적임: $popupBounds")
+        if (screenBounds.isEmpty || screenBounds.width() < 300 || screenBounds.height() < 500) {
+            Log.w(TAG_ACTION, "팝업 X 터치 보류: 화면 영역이 비정상적임: $screenBounds")
             return false
         }
 
-        // 제공된 실제 화면에서 X 중심은 팝업 오른쪽 끝에서 약 5.1%, 위쪽에서 약 11.4% 지점.
-        val x = (popupBounds.right - popupBounds.width() * 0.051f)
-            .toInt().coerceIn(popupBounds.left + 8, popupBounds.right - 8)
-        val y = (popupBounds.top + popupBounds.height() * 0.114f)
-            .toInt().coerceIn(popupBounds.top + 8, popupBounds.bottom - 8)
+        // 스크린샷 기준 X 중심: 화면 가로 79.2%, 앱 콘텐츠 세로 10.7%.
+        val x = (screenBounds.left + screenBounds.width() * 0.792f).toInt()
+        val y = (screenBounds.top + screenBounds.height() * 0.107f).toInt()
 
         val path = Path().apply {
             moveTo(x.toFloat(), y.toFloat())
@@ -1380,7 +1383,7 @@ class CallAccessibilityService : AccessibilityService() {
             .build()
 
         popupCloseGestureInProgress = true
-        Log.w(TAG_ACTION, "제외 팝업 X 좌표 터치 전송: x=$x, y=$y, popup=$popupBounds")
+        Log.w(TAG_ACTION, "제외 팝업 X 좌표 터치 전송: x=$x, y=$y, 기준화면=$screenBounds")
 
         val dispatched = dispatchGesture(
             gesture,
@@ -1406,7 +1409,7 @@ class CallAccessibilityService : AccessibilityService() {
                             Log.w(TAG_ACTION, "제외 팝업 X 닫힘 확인: ${info.origin} → ${info.destination}")
                             appendAutomationReport(
                                 "POPUP_DISMISSED", info.origin, info.destination, info.fare,
-                                info.decision, "X 좌표 터치 후 기존 팝업이 화면에서 사라진 것을 확인", fingerprint
+                                info.decision, "화면 기준 X 좌표 터치 후 기존 팝업이 사라진 것을 확인", fingerprint
                             )
                         } else {
                             Log.w(TAG_ACTION, "팝업 X 터치 후에도 동일 팝업이 남아 있음. 성공 보고 생략")
