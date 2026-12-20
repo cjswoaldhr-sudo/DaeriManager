@@ -467,7 +467,7 @@ class CollectorActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val logTitle = createText("상단 팝업 진단 로그  ▾", 12f, colorText, true).apply {
+        val logTitle = createText("상단 팝업 진단 로그  ▾", 12f, colorSubText, true).apply {
             setPadding(0, dp(4), 0, dp(4))
             isClickable = true
             setOnClickListener {
