@@ -812,7 +812,8 @@ class CallCollectorService : AccessibilityService() {
         // 후보가 잡히면 해당 영역의 텍스트를, 못 잡히면 전체 화면 텍스트를 남긴다.
         val rawItems = mutableListOf<TextItem>()
         collectTextItems(popup ?: root, rawItems)
-        val rawText = rawItems.joinToString(" | ") { it.text }
+        // 텍스트 요약은 별도로 5천 자까지 두고, 전체 원문은 아래 트리에 보존한다.
+        val rawText = rawItems.joinToString(" | ") { it.text }.take(5000)
 
         val signature = (
             tree.toString() + "|root=" + rootBounds + "|popup=" + popupBounds
