@@ -542,7 +542,6 @@ class CollectorActivity : Activity() {
         }
 
         refreshDateSections()
-        refreshLogs()
     }
 
     private fun refreshDateSections() {
