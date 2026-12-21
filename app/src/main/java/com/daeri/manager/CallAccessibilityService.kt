@@ -1213,7 +1213,7 @@ class CallAccessibilityService : AccessibilityService() {
                     popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
 
                 if (isTopPopup) {
-                    val popupInfo = analyzeCall(popupNode)
+                    val popupInfo = analyzeCall(popupNode, allowEmbeddedPopupValues = true)
                     if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
                         val popupFare = popupInfo.fare
                         val popupFingerprint = createFingerprint(popupInfo)
@@ -1387,7 +1387,7 @@ class CallAccessibilityService : AccessibilityService() {
             return false
         }
         val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
-        val info = analyzeCall(popupNode)
+        val info = analyzeCall(popupNode, allowEmbeddedPopupValues = true)
         if (info == null) {
             captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
             return true
@@ -1657,8 +1657,10 @@ class CallAccessibilityService : AccessibilityService() {
             val joined = texts.joinToString(" ")
             val hasStart = texts.any { it.contains("출발") }
             val hasDestination = texts.any { it.contains("도착") }
-            val hasFareValue = hasFare(items)
-            val hasDistanceValue = hasDistance(items)
+            // 상단 팝업은 출발지+거리, 결제방식+금액이 한 텍스트 노드에 합쳐져 내려올 수 있다.
+            // 일반 하단 콜카드의 기존 파싱 기준은 그대로 두고 팝업 탐색에서만 포함 문자열을 허용한다.
+            val hasFareValue = hasPopupFare(items)
+            val hasDistanceValue = hasPopupDistance(items)
             val hasTripTime = joined.contains("분운행") || joined.contains("분 운행")
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
@@ -1700,7 +1702,8 @@ class CallAccessibilityService : AccessibilityService() {
                 val centerY = bounds.centerY()
                 val relativeX = (centerX - popupBounds.left).toFloat() / popupBounds.width().coerceAtLeast(1)
                 val relativeY = (centerY - popupBounds.top).toFloat() / popupBounds.height().coerceAtLeast(1)
-                val maxSide = 160
+                // 실제 팝업 X 노드(NODE#41)는 168x154 Bounds로 기록되어 160 제한에 걸린다.
+                val maxSide = 220
                 val smallEnough = bounds.width() in 1..maxSide && bounds.height() in 1..maxSide
                 val inCloseArea = relativeX >= 0.76f && relativeY <= 0.42f
                 val label = listOf(
@@ -1864,7 +1867,7 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             val currentPopup = findTopPopupNode(currentRoot)
-            val currentInfo = currentPopup?.let { analyzeCall(it) }
+            val currentInfo = currentPopup?.let { analyzeCall(it, allowEmbeddedPopupValues = true) }
             val samePopupStillVisible =
                 currentInfo != null && createFingerprint(currentInfo) == fingerprint
 
@@ -2990,11 +2993,16 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun analyzeCall(card: AccessibilityNodeInfo): CallInfo? {
+    private fun analyzeCall(
+        card: AccessibilityNodeInfo,
+        allowEmbeddedPopupValues: Boolean = false
+    ): CallInfo? {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
 
-        if (!hasFare(items) || !hasDistance(items)) {
+        val hasFareValue = if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items)
+        val hasDistanceValue = if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items)
+        if (!hasFareValue || !hasDistanceValue) {
             appendAutomationReport(
                 stage = "PARSE_INCOMPLETE",
                 origin = currentOrigin,
@@ -3015,18 +3023,32 @@ class CallAccessibilityService : AccessibilityService() {
         val hasWaypoint = allText.contains("경유")
         val isRecommendedFare = allText.contains("추천가")
 
-        val fareText = items.map { it.text.trim() }.firstOrNull {
+        val exactFareText = items.map { it.text.trim() }.firstOrNull {
             Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it)
         }
+        val embeddedFareText = if (allowEmbeddedPopupValues) {
+            items.firstNotNullOfOrNull { item ->
+                Regex("""(?<!\d)(\d{1,3}(?:,\d{3})+|\d{4,})(?:원|P)?(?!\d)""")
+                    .find(item.text.trim())?.groupValues?.get(1)
+            }
+        } else null
+        val fareText = exactFareText ?: embeddedFareText
 
         val fare = fareText
             ?.replace(",", "")
             ?.replace("원", "")
             ?.toIntOrNull()
 
-        val distance = items.map { it.text.trim() }.firstOrNull {
-            Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it)
-        }.orEmpty()
+        val exactDistance = items.map { it.text.trim() }.firstOrNull {
+            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(it)
+        }
+        val embeddedDistance = if (allowEmbeddedPopupValues) {
+            items.firstNotNullOfOrNull { item ->
+                Regex("""(\d+(?:\.\d+)?\s?km)""", RegexOption.IGNORE_CASE)
+                    .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
+            }
+        } else null
+        val distance = exactDistance ?: embeddedDistance.orEmpty()
 
         // 팝업의 '도착' 라벨 자체나 한 글자짜리 조각을 목적지로 오인하지 않는다.
         // 실제 목적지 값은 보통 도착 라벨 오른쪽 같은 행에 배치되므로 좌표 관계를 우선 사용한다.
@@ -3422,6 +3444,22 @@ class CallAccessibilityService : AccessibilityService() {
     private fun hasDistance(items: List<TextItem>): Boolean {
         return items.any {
             Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it.text.trim())
+        }
+    }
+
+    // 상단 팝업에서 실제 관찰된 결합 텍스트(예: '구성동 1.4km', '카드 | 확정 | 20,800원') 대응.
+    // 일반 하단 콜카드의 hasFare/hasDistance 판정은 변경하지 않는다.
+    private fun hasPopupFare(items: List<TextItem>): Boolean {
+        return hasFare(items) || items.any { item ->
+            Regex("""(?<!\d)(?:\d{1,3}(?:,\d{3})+|\d{4,})(?:원|P)?(?!\d)""")
+                .containsMatchIn(item.text.trim())
+        }
+    }
+
+    private fun hasPopupDistance(items: List<TextItem>): Boolean {
+        return hasDistance(items) || items.any { item ->
+            Regex("""\d+(?:\.\d+)?\s?km""", RegexOption.IGNORE_CASE)
+                .containsMatchIn(item.text.trim())
         }
     }
 
