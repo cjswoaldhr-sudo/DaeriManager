@@ -3007,7 +3007,7 @@ class CallAccessibilityService : AccessibilityService() {
                 stage = "PARSE_INCOMPLETE",
                 origin = currentOrigin,
                 decision = "콜 정보 인식 불완전",
-                detail = "금액인식=${hasFare(items)}, 거리인식=${hasDistance(items)}, 화면텍스트=${items.joinToString(" | ") { it.text }.take(700)}"
+                detail = "금액인식=$hasFareValue, 거리인식=$hasDistanceValue, 화면텍스트=${items.joinToString(" | ") { it.text }.take(700)}"
             )
             return null
         }
