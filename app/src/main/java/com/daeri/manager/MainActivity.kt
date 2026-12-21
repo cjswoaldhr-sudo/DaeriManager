@@ -1146,6 +1146,8 @@ class MainActivity : AppCompatActivity() {
     private var unifiedDiagnosticsSummary: TextView? = null
     private var unifiedDiagnosticsList: LinearLayout? = null
     private var unifiedDiagnosticsExpanded = false
+    private var pendingExportStartTime: Long? = null
+    private var pendingExportEndTime: Long? = null
 
     private fun getUnifiedDiagnosticRows(): List<UnifiedDiagnosticRow> {
         val rows = mutableListOf<UnifiedDiagnosticRow>()
@@ -1161,7 +1163,7 @@ class MainActivity : AppCompatActivity() {
             rows.add(
                 UnifiedDiagnosticRow(
                     time = item.optLong("time", 0L),
-                    source = "자동화",
+                    source = item.optString("source").ifBlank { "자동화(출처 미기록)" },
                     level = "INFO",
                     stage = item.optString("stage"),
                     origin = item.optString("origin").takeUnless { it == "null" }.orEmpty(),
@@ -1269,7 +1271,14 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(32)
             setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener {
-                exportUnifiedDiagnosticsCsvLauncher.launch("통합_진단로그.csv")
+                showHourlyExportPicker(
+                    title = "통합 진단로그 내보내기",
+                    timestamps = getUnifiedDiagnosticRows().map { it.time }
+                ) { start, end, fileLabel ->
+                    pendingExportStartTime = start
+                    pendingExportEndTime = end
+                    exportUnifiedDiagnosticsCsvLauncher.launch("통합_진단로그_$fileLabel.csv")
+                }
             }
         }
         header.addView(exportButton)
@@ -1371,9 +1380,50 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showHourlyExportPicker(
+        title: String,
+        timestamps: List<Long>,
+        onSelected: (Long, Long, String) -> Unit
+    ) {
+        val calendar = java.util.Calendar.getInstance()
+        val buckets = timestamps.distinct().map { timestamp ->
+            calendar.timeInMillis = timestamp
+            calendar.set(java.util.Calendar.MINUTE, 0)
+            calendar.set(java.util.Calendar.SECOND, 0)
+            calendar.set(java.util.Calendar.MILLISECOND, 0)
+            calendar.timeInMillis
+        }.distinct().sortedDescending()
+        if (buckets.isEmpty()) {
+            Toast.makeText(this, "내보낼 기록이 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = buckets.map { start ->
+            val end = start + 60L * 60L * 1000L
+            val format = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.KOREA)
+            "${format.format(java.util.Date(start))} ~ ${format.format(java.util.Date(end))}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("내보낼 시간대를 선택해줘. 한 번에 1시간 분량만 저장해.")
+            .setItems(labels.toTypedArray()) { _, which ->
+                val start = buckets[which]
+                val end = start + 60L * 60L * 1000L
+                val fileLabel = java.text.SimpleDateFormat("yyyyMMdd_HH", java.util.Locale.KOREA)
+                    .format(java.util.Date(start))
+                onSelected(start, end, fileLabel)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun exportUnifiedDiagnosticsToCsv(uri: Uri) {
         try {
-            val rows = getUnifiedDiagnosticRows().sortedBy { it.time }
+            val start = pendingExportStartTime
+            val end = pendingExportEndTime
+            val rows = getUnifiedDiagnosticRows()
+                .filter { start == null || it.time >= start }
+                .filter { end == null || it.time < end }
+                .sortedBy { it.time }
             fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
             val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
             val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
@@ -1404,7 +1454,7 @@ class MainActivity : AppCompatActivity() {
                 writer.write(lines.joinToString("\r\n"))
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
 
-            Toast.makeText(this, "통합 진단 로그 ${rows.size}건을 CSV 하나로 저장했습니다.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "선택한 1시간 통합 진단 로그 ${rows.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             Toast.makeText(this, "통합 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
         }
@@ -2243,7 +2293,12 @@ class MainActivity : AppCompatActivity() {
             for (i in 0 until reports.length()) {
                 val item = reports.optJSONObject(i) ?: continue
                 if (!isUserFacingAutomationReport(item)) continue
-                val time = dateFormat.format(java.util.Date(item.optLong("time")))
+                val timestamp = item.optLong("time")
+                val start = pendingExportStartTime
+                val end = pendingExportEndTime
+                if (start != null && timestamp < start) continue
+                if (end != null && timestamp >= end) continue
+                val time = dateFormat.format(java.util.Date(timestamp))
                 val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
                 val stage = stageName(item.optString("stage"))
                 val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
@@ -2266,7 +2321,7 @@ class MainActivity : AppCompatActivity() {
 
             Toast.makeText(
                 this,
-                "자동화 판정 보고서 ${lines.size - 1}건을 CSV로 저장했습니다.",
+                "선택한 1시간 자동화 판정 보고서 ${lines.size - 1}건을 CSV로 저장했습니다.",
                 Toast.LENGTH_LONG
             ).show()
         } catch (e: Exception) {
@@ -2438,7 +2493,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            addReportText("[$time] $strategy · $stage", 0xFF687385.toInt(), 11f, true)
+            val reportSource = item.optString("source").ifBlank {
+                if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
+            }
+            addReportText("[$time] $strategy · $stage · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText(fare, 0xFF202A38.toInt(), 16f, true, 5)
             if (origin.isNotBlank()) {
                 addReportText("▶ 출발지  $origin", 0xFF65A844.toInt(), 13f, true, 8)
@@ -2525,8 +2583,18 @@ class MainActivity : AppCompatActivity() {
             dialog.window?.setDimAmount(0.35f)
 
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
-                val fileName = "자동화판정보고서_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.KOREA).format(java.util.Date())}.csv"
-                exportAutomationCsvLauncher.launch(fileName)
+                val times = (0 until reports.length()).mapNotNull { index ->
+                    reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
+                        ?.optLong("time")?.takeIf { it > 0L }
+                }
+                showHourlyExportPicker(
+                    title = "자동화 판정 보고서 내보내기",
+                    timestamps = times
+                ) { start, end, fileLabel ->
+                    pendingExportStartTime = start
+                    pendingExportEndTime = end
+                    exportAutomationCsvLauncher.launch("자동화판정보고서_$fileLabel.csv")
+                }
             }
         }
         dialog.show()
