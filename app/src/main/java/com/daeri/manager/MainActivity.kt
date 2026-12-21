@@ -1902,7 +1902,7 @@ class MainActivity : AppCompatActivity() {
     private fun sameAutomationReportCall(a: JSONObject, b: JSONObject): Boolean {
         fun normalize(value: String): String =
             value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
-        if (normalize(a.optString("origin")) != normalize(b.optString("origin"))) return false
+        // origin은 운행 중 바뀌는 '내 위치'이므로 중복 판정 기준에서 제외한다.
         if (normalize(a.optString("destination")) != normalize(b.optString("destination"))) return false
         if (a.optInt("fare", -1) != b.optInt("fare", -1)) return false
         if (kotlin.math.abs(a.optLong("time", 0L) - b.optLong("time", 0L)) > 10 * 60 * 1000L) return false
