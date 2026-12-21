@@ -1644,6 +1644,14 @@ class CallAccessibilityService : AccessibilityService() {
                 return true
             }
 
+            // 제외 판정이 실제 X 닫기 루틴까지 전달됐는지 콜별로 명확히 기록한다.
+            appendAutomationReport(
+                "POPUP_CLOSE_ROUTINE_ENTERED", info.origin, info.destination, info.fare,
+                info.decision, "제외 판정 후 X 닫기 루틴 진입. fingerprint=$fingerprint, popupBounds=$bounds",
+                fingerprint
+            )
+            Log.w(TAG_ACTION, "팝업 X 닫기 루틴 진입: ${info.origin} → ${info.destination}, 판정=${info.decision}")
+
             val dispatched = clickPopupClose(rootBounds, popupNode, info, fingerprint)
             if (dispatched) {
                 lastPopupActionFingerprint = fingerprint
@@ -1925,7 +1933,12 @@ class CallAccessibilityService : AccessibilityService() {
                 ).joinToString(" ").lowercase()
                 val closeLabel = label.contains("닫기") || label.contains("close") ||
                     label == "x" || label.contains("close_button")
-                if (smallEnough && inCloseArea && (node.isClickable || closeLabel || node.childCount == 0)) {
+                // 명백히 다른 기능 버튼은 X 후보에서 제외한다.
+                val knownNonCloseLabel = label.contains("리스트 설정") ||
+                    label.contains("목록 설정") || label.contains("list setting")
+                if (!knownNonCloseLabel && smallEnough && inCloseArea &&
+                    (node.isClickable || closeLabel || node.childCount == 0)
+                ) {
                     val area = bounds.width() * bounds.height()
                     val score = area + if (node.isClickable) 0 else 100000
                     if (score < bestScore) {
@@ -1981,6 +1994,19 @@ class CallAccessibilityService : AccessibilityService() {
 
         val closeBounds = Rect()
         closeNode.getBoundsInScreen(closeBounds)
+        val closeText = closeNode.text?.toString().orEmpty()
+        val closeDescription = closeNode.contentDescription?.toString().orEmpty()
+        val closeViewId = closeNode.viewIdResourceName.orEmpty()
+        val closeClass = closeNode.className?.toString().orEmpty()
+        val closeCandidateDetail =
+            "text=[$closeText], desc=[$closeDescription], viewId=[$closeViewId], " +
+                "class=[$closeClass], bounds=$closeBounds, clickable=${closeNode.isClickable}, " +
+                "enabled=${closeNode.isEnabled}, childCount=${closeNode.childCount}"
+        Log.i(TAG_ACTION, "팝업 X 후보 선택: $closeCandidateDetail")
+        appendAutomationReport(
+            "POPUP_CLOSE_NODE_SELECTED", info.origin, info.destination, info.fare,
+            info.decision, "X 후보로 선택된 노드 상세: $closeCandidateDetail", fingerprint
+        )
         if (closeBounds.isEmpty) {
             appendAutomationReport(
                 "POPUP_CLOSE_NODE_INVALID", info.origin, info.destination, info.fare,
@@ -2079,7 +2105,22 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             val currentPopup = findTopPopupNode(currentRoot)
-            val currentInfo = currentPopup?.let { analyzeCall(it, allowEmbeddedPopupValues = true, source = "상단 팝업") }
+            val currentInfo = currentPopup?.let {
+                analyzeCall(it, allowEmbeddedPopupValues = true, source = "상단 팝업")
+            }
+
+            // 팝업 노드는 찾았지만 내용을 다시 판독하지 못한 경우, 닫혔다고 단정하지 않는다.
+            if (currentPopup != null && currentInfo == null) {
+                Log.w(TAG_ACTION, "팝업 X 동작 후 확인 불확실: 팝업 노드는 남아 있으나 내용 재판독 실패")
+                appendAutomationReport(
+                    "POPUP_CLOSE_VERIFY_UNCERTAIN", info.origin, info.destination, info.fare,
+                    info.decision, "$actionDescription 후 팝업 노드는 감지됐지만 콜 정보를 재판독하지 못해 닫힘 여부를 확정할 수 없음",
+                    fingerprint
+                )
+                popupActionInProgress = false
+                return@postDelayed
+            }
+
             val samePopupStillVisible =
                 currentInfo != null && createFingerprint(currentInfo) == fingerprint
 
