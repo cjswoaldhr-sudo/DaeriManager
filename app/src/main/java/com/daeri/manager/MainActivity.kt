@@ -1825,7 +1825,10 @@ class MainActivity : AppCompatActivity() {
                     val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
                     val stage = stageName(item.optString("stage"))
                     val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
+                        .ifBlank { "확인 불가" }
+                    // 상세 화면 주소가 없으면 최초 콜카드에서 읽은 출발지(origin)를 사용한다.
                     val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
+                        .ifBlank { item.optString("origin").takeUnless { it == "null" }.orEmpty() }
                     val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
                     val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
                     val fare = if (item.isNull("fare")) "" else item.optString("fare")
@@ -1944,7 +1947,10 @@ class MainActivity : AppCompatActivity() {
             }
 
             val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
+                .ifBlank { "확인 불가" }
+            // 상세 화면 주소가 없으면 최초 콜카드에서 읽은 출발지(origin)를 표시한다.
             val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
+                .ifBlank { item.optString("origin").takeUnless { it == "null" }.orEmpty() }
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
@@ -2039,12 +2045,8 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
-            if (actualOrigin.isNotBlank()) {
-                addReportText("▶ 실제 출발지  $actualOrigin", 0xFF65A844.toInt(), 13f, true, 8)
-            }
-            if (detailOrigin.isNotBlank()) {
-                addReportText("▶ 출발지  $detailOrigin", 0xFF65A844.toInt(), 13f, true, 4)
-            }
+            addReportText("▶ 실제 출발지  $actualOrigin", 0xFF65A844.toInt(), 13f, true, 8)
+            addReportText("▶ 출발지  ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
             if (destination.isNotBlank()) {
                 addReportText("▶ 목적지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
             }
