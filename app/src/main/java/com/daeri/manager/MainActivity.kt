@@ -2293,31 +2293,6 @@ class MainActivity : AppCompatActivity() {
                 java.util.Locale.KOREA
             )
 
-            for (i in 0 until reports.length()) {
-                val item = reports.optJSONObject(i) ?: continue
-                if (!isUserFacingAutomationReport(item)) continue
-                val timestamp = item.optLong("time")
-                val start = pendingExportStartTime
-                val end = pendingExportEndTime
-                if (start != null && timestamp < start) continue
-                if (end != null && timestamp >= end) continue
-                val time = dateFormat.format(java.util.Date(timestamp))
-                val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
-                val stage = stageName(item.optString("stage"))
-                val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
-                val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
-                val fare = if (item.isNull("fare")) "" else item.optString("fare")
-                val decision = item.optString("decision")
-                val detail = automationReportDisplayDetail(item)
-                val callSource = item.optString("source").ifBlank {
-                    if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
-                }
-                if (exportedCount == 0) {
-                    // 헤더는 파일을 연 직후 한 번만 기록한다.
-                }
-                exportedCount++
-            }
-
             // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙이고 한 줄씩 기록한다.
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
@@ -2339,8 +2314,16 @@ class MainActivity : AppCompatActivity() {
                     val fare = if (item.isNull("fare")) "" else item.optString("fare")
                     val decision = item.optString("decision")
                     val detail = automationReportDisplayDetail(item)
+                    val reportDetail = item.optString("detail")
                     val callSource = item.optString("source").ifBlank {
-                        if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
+                        when {
+                            item.optString("stage").startsWith("POPUP_") -> "상단 팝업"
+                            reportDetail.contains("선택출처=상단 팝업") ||
+                                reportDetail.contains("발견유형=상단 팝업") -> "상단 팝업"
+                            reportDetail.contains("선택출처=하단 목록") ||
+                                reportDetail.contains("출처=하단 목록") -> "하단 콜카드"
+                            else -> "출처 미기록"
+                        }
                     }
                     writer.newLine()
                     writer.write(listOf(time, callSource, strategy, stage, origin, destination, fare, decision, detail)
@@ -2523,8 +2506,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val reportDetail = item.optString("detail")
             val reportSource = item.optString("source").ifBlank {
-                if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
+                when {
+                    item.optString("stage").startsWith("POPUP_") -> "상단 팝업"
+                    reportDetail.contains("선택출처=상단 팝업") ||
+                        reportDetail.contains("발견유형=상단 팝업") -> "상단 팝업"
+                    reportDetail.contains("선택출처=하단 목록") ||
+                        reportDetail.contains("출처=하단 목록") -> "하단 콜카드"
+                    else -> "출처 미기록"
+                }
             }
             addReportText("[$time] $strategy · $stage · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText(fare, 0xFF202A38.toInt(), 16f, true, 5)
