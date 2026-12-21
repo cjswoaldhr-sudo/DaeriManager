@@ -1119,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // --------------------------------------------------
-    // 통합 진단 로그: 자동화 보고서 + 상단 팝업 원본/파싱 로그
+    // 통합 진단 로그: 화면에는 자동화 기록 표시, CSV에는 상단 팝업 원본/파싱 기록도 포함
     // --------------------------------------------------
 
     private data class UnifiedDiagnosticRow(
@@ -1367,7 +1367,7 @@ class MainActivity : AppCompatActivity() {
         list.removeAllViews()
         if (visibleRows.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = "아직 진단 기록이 없습니다. 접근성 서비스를 켜고 카카오T대리 화면에서 테스트하세요."
+                text = "화면에 표시할 자동화 진단 기록이 없습니다. 접근성 서비스를 켜고 카카오T대리 화면에서 테스트하세요."
                 textSize = 12f
                 setTextColor(0xFF8491A3.toInt())
                 setPadding(0, dp(12), 0, dp(12))
