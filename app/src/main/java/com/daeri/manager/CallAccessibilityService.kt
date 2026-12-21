@@ -2523,9 +2523,12 @@ class CallAccessibilityService : AccessibilityService() {
     ): String {
         if (cards.isEmpty()) return "EMPTY"
 
-        return cards.mapNotNull { card ->
-            val info = analyzeLowerCallCard(card) ?: return@mapNotNull null
-            createFingerprint(info) + "#" + (info.fare?.toString() ?: "")
+        // 화면이 바뀌었는지만 확인하는 서명은 원문 텍스트로 만든다.
+        // 판정 함수를 다시 호출하면 카드마다 분석/보고서 기록이 중복되고 탐색도 느려진다.
+        return cards.map { card ->
+            val items = mutableListOf<TextItem>()
+            collectTextItems(card, items)
+            items.joinToString("#") { it.text.replace("\\s+".toRegex(), " ").trim() }
         }.joinToString("||").ifBlank { "EMPTY" }
     }
 
@@ -2708,6 +2711,19 @@ class CallAccessibilityService : AccessibilityService() {
 
         val currentInfo = matchedInfo
         val currentFare = currentInfo.fare
+
+        appendAutomationReport(
+            "CANDIDATE_SELECTED",
+            currentInfo.origin,
+            currentInfo.destination,
+            currentFare,
+            currentInfo.decision,
+            "상세확인 전체 탐색 최종 선택. 기존 우선순위 적용: " +
+                "경유우선=${waypointPriorityEnabled}, " +
+                "목적지 우선순위 점수=${getDestinationPriority(currentInfo.destination)}, " +
+                "금액=${currentFare}원, 누적 후보수=${scanCandidates.size}",
+            candidate.fingerprint
+        )
 
         if (
             !currentInfo.decision.startsWith("수락 후보") ||
