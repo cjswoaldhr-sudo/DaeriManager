@@ -134,6 +134,13 @@ class CallAccessibilityService : AccessibilityService() {
     private var automationScheduled = false
     private var pendingAutoAccept = false
     private var pendingSince = 0L
+    private var pendingDetailAddressCaptured = false
+    private var pendingDetailAddressAttempts = 0
+    private var pendingActualOrigin = ""
+    private var pendingCallOrigin = ""
+    private var pendingCallDestination = ""
+    private var pendingCallFare: Int? = null
+    private var pendingCallFingerprint = ""
     private var refreshGestureInProgress = false
     private var automationEnabled = false
 
@@ -556,6 +563,59 @@ class CallAccessibilityService : AccessibilityService() {
 
         return listOf("시", "군", "구", "읍", "면", "동", "리", "로", "길")
             .any { text.contains(it) }
+    }
+
+    /**
+     * 상세 콜 화면의 '출발' 또는 '도착' 라벨 주변에서 주소를 한 번 추출한다.
+     * 접근성 트리를 재사용하므로 주소 추출 실패가 수락 버튼 탐색을 막지 않는다.
+     */
+    private fun readDetailAddress(root: AccessibilityNodeInfo, labelText: String): String {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(root, items)
+        if (items.isEmpty()) return ""
+
+        val label = items.firstOrNull {
+            it.text.replace('\u00A0', ' ').trim() == labelText
+        } ?: return ""
+
+        val candidates = items.filter { item ->
+            val value = item.text.replace('\u00A0', ' ').trim()
+            val verticalDistance = item.bounds.centerY() - label.bounds.centerY()
+            val addressLines = value.lines().map { it.trim() }.filter { line ->
+                line.isNotBlank() &&
+                    line != "출발" && line != "도착" &&
+                    !line.contains("운행") &&
+                    !Regex("""약?\\s*\\d+분.*""").matches(line) &&
+                    !line.contains("실제") &&
+                    !line.contains("수익") &&
+                    !line.contains("수락") &&
+                    !line.contains("카드")
+            }
+            addressLines.isNotEmpty() &&
+                value != labelText &&
+                verticalDistance in -25..180 &&
+                item.bounds.centerX() >= label.bounds.left
+        }.sortedWith(
+            compareBy<TextItem> {
+                kotlin.math.abs(it.bounds.centerY() - label.bounds.centerY())
+            }.thenByDescending { it.text.length }
+        )
+
+        return candidates.firstOrNull()?.text
+            ?.lines()
+            ?.map { it.trim() }
+            ?.firstOrNull { line ->
+                line.isNotBlank() &&
+                    line != "출발" && line != "도착" &&
+                    !line.contains("운행") &&
+                    !Regex("""약?\\s*\\d+분.*""").matches(line) &&
+                    !line.contains("실제") &&
+                    !line.contains("수익") &&
+                    !line.contains("수락")
+            }
+            ?.replace(Regex("^[♥♡❤\\s]+"), "")
+            ?.trim()
+            .orEmpty()
     }
 
     // --------------------------------------------------
@@ -1254,11 +1314,37 @@ class CallAccessibilityService : AccessibilityService() {
                 appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면에서 15초 내 수락 버튼을 찾지 못함")
                 pendingAutoAccept = false
                 pendingSince = 0L
+                pendingDetailAddressCaptured = false
+                pendingDetailAddressAttempts = 0
                 acceptSearchStartedAtElapsedMs = 0L
                 acceptButtonFoundAtElapsedMs = 0L
                 resetScanState("상세 화면 대기 시간 초과")
                 scheduleNextTick()
                 return
+            }
+
+            if (!pendingDetailAddressCaptured) {
+                pendingDetailAddressAttempts++
+                val detailOrigin = readDetailAddress(root, "출발")
+                val detailDestination = readDetailAddress(root, "도착")
+                if (detailOrigin.isNotBlank() || detailDestination.isNotBlank()) {
+                    appendAutomationReport(
+                        stage = "DETAIL_ADDRESSES_CAPTURED",
+                        origin = pendingCallOrigin,
+                        destination = pendingCallDestination,
+                        fare = pendingCallFare,
+                        detail = "상세 화면 출발지/목적지 추출",
+                        fingerprint = pendingCallFingerprint,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = detailOrigin,
+                        detailDestination = detailDestination
+                    )
+                    pendingDetailAddressCaptured = true
+                    Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$detailOrigin, 상세목적지=$detailDestination")
+                } else if (pendingDetailAddressAttempts >= 5) {
+                    pendingDetailAddressCaptured = true
+                    Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 5회 확인했지만 추출하지 못함")
+                }
             }
 
             if (acceptSearchStartedAtElapsedMs <= 0L) {
@@ -1479,6 +1565,13 @@ class CallAccessibilityService : AccessibilityService() {
             )
             pendingAutoAccept = true
             pendingSince = System.currentTimeMillis()
+            pendingDetailAddressCaptured = false
+            pendingDetailAddressAttempts = 0
+            pendingActualOrigin = currentOrigin
+            pendingCallOrigin = info.origin
+            pendingCallDestination = info.destination
+            pendingCallFare = fare
+            pendingCallFingerprint = createFingerprint(info)
         } else {
             Log.w(TAG_ACTION, "선정 콜 진입 실패: 다음 감지 주기로 넘깁니다.")
             appendAutomationReport(
@@ -1728,6 +1821,13 @@ class CallAccessibilityService : AccessibilityService() {
                         info.decision, "상단 팝업 선택 클릭 성공, 대상=$clickTarget", fingerprint)
                     pendingAutoAccept = true
                     pendingSince = System.currentTimeMillis()
+                    pendingDetailAddressCaptured = false
+                    pendingDetailAddressAttempts = 0
+                    pendingActualOrigin = currentOrigin
+                    pendingCallOrigin = info.origin
+                    pendingCallDestination = info.destination
+                    pendingCallFare = info.fare
+                    pendingCallFingerprint = createFingerprint(info)
                     popupActionInProgress = true
                     popupActionSince = pendingSince
                     return true
@@ -2186,6 +2286,8 @@ class CallAccessibilityService : AccessibilityService() {
         automationScheduled = false
         pendingAutoAccept = false
         pendingSince = 0L
+        pendingDetailAddressCaptured = false
+        pendingDetailAddressAttempts = 0
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
         refreshGestureInProgress = false
@@ -2514,6 +2616,13 @@ class CallAccessibilityService : AccessibilityService() {
 
             pendingAutoAccept = true
             pendingSince = System.currentTimeMillis()
+            pendingDetailAddressCaptured = false
+            pendingDetailAddressAttempts = 0
+            pendingActualOrigin = currentOrigin
+            pendingCallOrigin = currentInfo.origin
+            pendingCallDestination = currentInfo.destination
+            pendingCallFare = currentFare
+            pendingCallFingerprint = createFingerprint(currentInfo)
 
             resetScanState("최고 금액 콜 선택 완료")
             scheduleNextTick()
@@ -3203,7 +3312,10 @@ class CallAccessibilityService : AccessibilityService() {
         decision: String = "",
         detail: String = "",
         fingerprint: String = "",
-        source: String = ""
+        source: String = "",
+        actualOrigin: String = currentOrigin,
+        detailOrigin: String = "",
+        detailDestination: String = ""
     ) {
         try {
             val now = System.currentTimeMillis()
@@ -3279,6 +3391,9 @@ class CallAccessibilityService : AccessibilityService() {
                 put("source", effectiveSource)
                 put("origin", origin)
                 put("destination", destination)
+                put("actualOrigin", actualOrigin)
+                put("detailOrigin", detailOrigin)
+                put("detailDestination", detailDestination)
                 if (fare != null) put("fare", fare) else put("fare", JSONObject.NULL)
                 put("decision", decision)
                 put("detail", detail)
@@ -3731,7 +3846,8 @@ class CallAccessibilityService : AccessibilityService() {
                 append("발견유형=$source")
             },
             fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|"),
-            source = source
+            source = source,
+            actualOrigin = currentOrigin
         )
 
         return CallInfo(
