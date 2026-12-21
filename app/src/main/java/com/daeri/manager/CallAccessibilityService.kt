@@ -176,6 +176,8 @@ class CallAccessibilityService : AccessibilityService() {
     // 팝업별 분석시간/실패시간은 같은 팝업에서 반복 기록하지 않도록 추적한다.
     private var lastPopupTimingFingerprint = ""
     private var lastPopupFailureTimingSignature = ""
+    // 하단 일반 콜카드의 최초 분석시간은 콜별로 한 번만 보고서에 남긴다.
+    private val lowerCardTimingFingerprints = mutableSetOf<String>()
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
@@ -1192,9 +1194,21 @@ class CallAccessibilityService : AccessibilityService() {
         cards.forEach { card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeCall(card) ?: return@forEach
+            val fingerprint = createFingerprint(info)
+            if (lowerCardTimingFingerprints.add(fingerprint)) {
+                if (lowerCardTimingFingerprints.size > 1000) lowerCardTimingFingerprints.clear()
+                val analysisElapsedMs =
+                    (SystemClock.elapsedRealtime() - detectedAtElapsedMs).coerceAtLeast(0L)
+                val timingMessage =
+                    "발견유형=하단 일반 콜카드; 하단 콜카드 발견→정보 추출 및 판정 완료 ${analysisElapsedMs}ms"
+                Log.i(TAG_ACTION, "[처리시간] $timingMessage")
+                appendAutomationReport(
+                    "CALL_TIMING", info.origin, info.destination, info.fare,
+                    info.decision, timingMessage, fingerprint
+                )
+            }
             if (!info.decision.startsWith("수락 후보")) return@forEach
             val fare = info.fare ?: return@forEach
-            val fingerprint = createFingerprint(info)
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
             rememberCallDecisionCompleted(fingerprint)
             if (candidates.none { it.fingerprint == fingerprint }) {
@@ -1304,7 +1318,7 @@ class CallAccessibilityService : AccessibilityService() {
             val detectionToDetailClickMs =
                 (clickAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
             val timingMessage =
-                "최초 감지→판정 완료 ${detectionToDecisionMs}ms, " +
+                "발견유형=하단 일반 콜카드; 최초 발견→판정 완료 ${detectionToDecisionMs}ms, " +
                 "판정 완료→상세 클릭 ${decisionToClickMs}ms, " +
                 "감지→상세 클릭 합계 ${detectionToDetailClickMs}ms"
             Log.i(TAG_ACTION, "[처리시간] $timingMessage")
@@ -1403,7 +1417,7 @@ class CallAccessibilityService : AccessibilityService() {
             val failureKey = failureSignature.hashCode().toString()
             if (failureKey != lastPopupFailureTimingSignature) {
                 lastPopupFailureTimingSignature = failureKey
-                val failureTiming = "팝업 감지→정보 분석 실패까지 ${failedElapsedMs}ms"
+                val failureTiming = "발견유형=상단 팝업; 팝업 정보 분석 실패까지 ${failedElapsedMs}ms"
                 Log.i(TAG_ACTION, "[팝업 처리시간] $failureTiming")
                 appendAutomationReport(
                     "POPUP_PARSE_TIMING", detail = failureTiming +
@@ -1419,7 +1433,7 @@ class CallAccessibilityService : AccessibilityService() {
             val rejectedElapsedMs =
                 (SystemClock.elapsedRealtime() - popupDetectedAtElapsedMs).coerceAtLeast(0L)
             val rejectedTiming =
-                "팝업 감지→정보 추출 후 목적지 검증 실패 ${rejectedElapsedMs}ms"
+                "발견유형=상단 팝업; 정보 추출 후 목적지 검증 실패 ${rejectedElapsedMs}ms"
             Log.i(TAG_ACTION, "[팝업 처리시간] $rejectedTiming")
             appendAutomationReport(
                 "POPUP_PARSE_TIMING", info.origin, info.destination, info.fare,
@@ -1452,7 +1466,7 @@ class CallAccessibilityService : AccessibilityService() {
             val analysisElapsedMs =
                 (analysisCompletedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
             val analysisTiming =
-                "팝업 감지→출발지/도착지/금액/거리 추출 및 판정 완료 ${analysisElapsedMs}ms"
+                "발견유형=상단 팝업; 정보 추출 및 판정 완료 ${analysisElapsedMs}ms"
             Log.i(TAG_ACTION, "[팝업 처리시간] $analysisTiming")
             appendAutomationReport(
                 "CALL_TIMING", info.origin, info.destination, info.fare,
@@ -1528,7 +1542,7 @@ class CallAccessibilityService : AccessibilityService() {
                 val popupClickActionMs =
                     (popupClickCompletedAt - popupClickStartedAt).coerceAtLeast(0L)
                 val clickResultTiming =
-                    "판정 완료→팝업 선택 클릭 시도 ${decisionToClickAttemptMs}ms, " +
+                    "발견유형=상단 팝업; 판정 완료→팝업 선택 클릭 시도 ${decisionToClickAttemptMs}ms, " +
                     "클릭 명령 처리 ${popupClickActionMs}ms, 결과=" +
                     (if (clicked) "성공" else "실패")
                 Log.i(TAG_ACTION, "[팝업 처리시간] $clickResultTiming")
@@ -1550,7 +1564,7 @@ class CallAccessibilityService : AccessibilityService() {
                     val detectionToPopupClickMs =
                         (clickAtElapsedMs - activeCallDetectedAtElapsedMs).coerceAtLeast(0L)
                     val timingMessage =
-                        "팝업 최초 감지→판정 완료 ${detectionToDecisionMs}ms, " +
+                        "발견유형=상단 팝업; 최초 발견→판정 완료 ${detectionToDecisionMs}ms, " +
                         "판정 완료→선택 클릭 ${decisionToClickMs}ms, " +
                         "감지→선택 클릭 합계 ${detectionToPopupClickMs}ms"
                     Log.i(TAG_ACTION, "[처리시간] $timingMessage")
