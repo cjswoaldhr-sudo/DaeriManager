@@ -1533,7 +1533,15 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(32)
             setPadding(dp(6), 0, dp(6), 0)
             setOnClickListener {
-                exportPopupDiagnosticsCsvLauncher.launch("상단_팝업_진단로그.csv")
+                val logs = collectorDatabase.getRecentPopupLogs(2000)
+                showHourlyExportPicker(
+                    title = "상단 팝업 진단로그 내보내기",
+                    timestamps = logs.map { it.logTime }
+                ) { start, end, fileLabel ->
+                    pendingExportStartTime = start
+                    pendingExportEndTime = end
+                    exportPopupDiagnosticsCsvLauncher.launch("상단_팝업_진단로그_$fileLabel.csv")
+                }
             }
         }
         header.addView(exportButton)
@@ -1592,46 +1600,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun exportPopupDiagnosticsToCsv(uri: Uri) {
         try {
-            val logs = collectorDatabase.getRecentPopupLogs(500)
-            fun csv(value: String): String =
-                "\"" + value.replace("\"", "\"\"") + "\""
-
-            val lines = mutableListOf(
-                listOf("날짜", "시간", "수준", "단계", "원본 진단 내용")
-                    .joinToString(",") { csv(it) }
-            )
+            val start = pendingExportStartTime ?: 0L
+            val end = pendingExportEndTime ?: Long.MAX_VALUE
+            val logs = collectorDatabase.getPopupLogsBetween(start, end)
+            fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
             val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
             val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
 
-            logs.asReversed().forEach { log ->
-                val date = java.util.Date(log.logTime)
-                lines.add(
-                    listOf(
-                        dateFormat.format(date),
-                        timeFormat.format(date),
-                        log.level,
-                        log.stage,
-                        log.message
-                    ).joinToString(",") { csv(it) }
-                )
-            }
-
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
-                writer.write(lines.joinToString("\r\n"))
+                writer.write(listOf("날짜", "시간", "수준", "단계", "원본 진단 내용").joinToString(",") { csv(it) })
+                logs.forEach { log ->
+                    val date = java.util.Date(log.logTime)
+                    writer.newLine()
+                    writer.write(listOf(dateFormat.format(date), timeFormat.format(date), log.level, log.stage, log.message)
+                        .joinToString(",") { csv(it) })
+                }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
 
-            Toast.makeText(
-                this,
-                "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "선택한 1시간 상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "팝업 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "팝업 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -1765,7 +1754,20 @@ class MainActivity : AppCompatActivity() {
             minimumHeight = dp(32)
             setPadding(dp(5), 0, dp(5), 0)
             setOnClickListener {
-                exportTodayDiagnosticsCsvLauncher.launch("오늘_자동수락_진단로그.csv")
+                val raw = preferences.getString("automationReports", "[]") ?: "[]"
+                val reports = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+                val times = (0 until reports.length()).mapNotNull { index ->
+                    reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
+                        ?.optLong("time")?.takeIf { it > 0L }
+                }
+                showHourlyExportPicker(
+                    title = "자동수락 진단로그 내보내기",
+                    timestamps = times
+                ) { start, end, fileLabel ->
+                    pendingExportStartTime = start
+                    pendingExportEndTime = end
+                    exportTodayDiagnosticsCsvLauncher.launch("자동수락_진단로그_$fileLabel.csv")
+                }
             }
         }
         header.addView(exportButton)
@@ -1899,19 +1901,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val raw = preferences.getString("automationReports", "[]") ?: "[]"
             val reports = JSONArray(raw)
-
-            val calendar = java.util.Calendar.getInstance().apply {
-                set(java.util.Calendar.HOUR_OF_DAY, 0)
-                set(java.util.Calendar.MINUTE, 0)
-                set(java.util.Calendar.SECOND, 0)
-                set(java.util.Calendar.MILLISECOND, 0)
-            }
-            val startOfToday = calendar.timeInMillis
-            val endOfToday = startOfToday + 24L * 60L * 60L * 1000L
-
-            fun csv(value: String): String =
-                "\"" + value.replace("\"", "\"\"") + "\""
-
+            fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
             fun stageName(stage: String): String = when (stage) {
                 "CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
@@ -1929,61 +1919,53 @@ class MainActivity : AppCompatActivity() {
                 "POPUP_PARSE_TIMING" -> "상단 팝업 분석시간"
                 else -> stage.ifBlank { "판정 기록" }
             }
-
-            val lines = mutableListOf(
-                listOf("날짜", "시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
-                    .joinToString(",") { csv(it) }
-            )
-            val dateFormat = java.text.SimpleDateFormat(
-                "yyyy-MM-dd",
-                java.util.Locale.KOREA
-            )
-            val timeFormat = java.text.SimpleDateFormat(
-                "HH:mm:ss.SSS",
-                java.util.Locale.KOREA
-            )
-
+            val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+            val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
             var exportedCount = 0
-            for (i in 0 until reports.length()) {
-                val item = reports.optJSONObject(i) ?: continue
-                val timestamp = item.optLong("time", 0L)
-                if (timestamp < startOfToday || timestamp >= endOfToday) continue
-                if (!isUserFacingAutomationReport(item)) continue
-
-                val eventDate = java.util.Date(timestamp)
-                val date = dateFormat.format(eventDate)
-                val time = timeFormat.format(eventDate)
-                val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
-                val stage = stageName(item.optString("stage"))
-                val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
-                val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
-                val fare = if (item.isNull("fare")) "" else item.optString("fare")
-                val decision = item.optString("decision")
-                val detail = automationReportDisplayDetail(item)
-
-                lines.add(
-                    listOf(date, time, strategy, stage, origin, destination, fare, decision, detail)
-                        .joinToString(",") { csv(it) }
-                )
-                exportedCount++
-            }
 
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
-                writer.write(lines.joinToString("\r\n"))
+                writer.write(listOf("날짜", "시간", "콜출처", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                    .joinToString(",") { csv(it) })
+                for (i in 0 until reports.length()) {
+                    val item = reports.optJSONObject(i) ?: continue
+                    if (!isUserFacingAutomationReport(item)) continue
+                    val timestamp = item.optLong("time", 0L)
+                    val start = pendingExportStartTime
+                    val end = pendingExportEndTime
+                    if (start != null && timestamp < start) continue
+                    if (end != null && timestamp >= end) continue
+                    val eventDate = java.util.Date(timestamp)
+                    val reportDetail = item.optString("detail")
+                    val callSource = item.optString("source").ifBlank {
+                        when {
+                            item.optString("stage").startsWith("POPUP_") -> "상단 팝업"
+                            reportDetail.contains("선택출처=상단 팝업") ||
+                                reportDetail.contains("발견유형=상단 팝업") -> "상단 팝업"
+                            reportDetail.contains("선택출처=하단 목록") ||
+                                reportDetail.contains("출처=하단 목록") -> "하단 콜카드"
+                            else -> "출처 미기록"
+                        }
+                    }
+                    writer.newLine()
+                    writer.write(listOf(
+                        dateFormat.format(eventDate),
+                        timeFormat.format(eventDate),
+                        callSource,
+                        if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리",
+                        stageName(item.optString("stage")),
+                        item.optString("origin").takeUnless { it == "null" }.orEmpty(),
+                        item.optString("destination").takeUnless { it == "null" }.orEmpty(),
+                        if (item.isNull("fare")) "" else item.optString("fare"),
+                        item.optString("decision"),
+                        automationReportDisplayDetail(item)
+                    ).joinToString(",") { csv(it) })
+                    exportedCount++
+                }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
-
-            Toast.makeText(
-                this,
-                "오늘 자동수락 진단로그 ${exportedCount}건을 CSV로 저장했습니다.",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "선택한 1시간 자동수락 진단로그 ${exportedCount}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "진단로그 CSV 내보내기 실패: ${e.message ?: "알 수 없는 오류"}",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "진단로그 CSV 내보내기 실패: ${e.message ?: "알 수 없는 오류"}", Toast.LENGTH_LONG).show()
         }
     }
 
