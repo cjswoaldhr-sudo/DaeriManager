@@ -1873,8 +1873,8 @@ class CallAccessibilityService : AccessibilityService() {
         val items = mutableListOf<TextItem>()
         collectTextItems(node, items)
         return items.any { item ->
-            Regex("""\\d+\\s*분\\s*운행""")
-                .containsMatchIn(item.text.replace('\\u00A0', ' ').replace('\\n', ' ').trim())
+            Regex("""\d+\s*분\s*운행""")
+                .containsMatchIn(item.text.replace('\u00A0', ' ').replace('\n', ' ').trim())
         }
     }
 
