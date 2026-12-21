@@ -136,6 +136,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingSince = 0L
     private var pendingDetailAddressCaptured = false
     private var pendingDetailAddressAttempts = 0
+    private var pendingDetailOrigin = ""
+    private var pendingDetailDestination = ""
     private var pendingActualOrigin = ""
     private var pendingCallOrigin = ""
     private var pendingCallDestination = ""
@@ -585,7 +587,7 @@ class CallAccessibilityService : AccessibilityService() {
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
                     !line.contains("운행") &&
-                    !Regex("""약?\\s*\\d+분.*""").matches(line) &&
+                    !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
                     !line.contains("수익") &&
                     !line.contains("수락") &&
@@ -608,7 +610,7 @@ class CallAccessibilityService : AccessibilityService() {
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
                     !line.contains("운행") &&
-                    !Regex("""약?\\s*\\d+분.*""").matches(line) &&
+                    !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
                     !line.contains("수익") &&
                     !line.contains("수락")
@@ -1316,6 +1318,8 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingSince = 0L
                 pendingDetailAddressCaptured = false
                 pendingDetailAddressAttempts = 0
+                pendingDetailOrigin = ""
+                pendingDetailDestination = ""
                 acceptSearchStartedAtElapsedMs = 0L
                 acceptButtonFoundAtElapsedMs = 0L
                 resetScanState("상세 화면 대기 시간 초과")
@@ -1327,23 +1331,29 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailAddressAttempts++
                 val detailOrigin = readDetailAddress(root, "출발")
                 val detailDestination = readDetailAddress(root, "도착")
-                if (detailOrigin.isNotBlank() || detailDestination.isNotBlank()) {
-                    appendAutomationReport(
-                        stage = "DETAIL_ADDRESSES_CAPTURED",
-                        origin = pendingCallOrigin,
-                        destination = pendingCallDestination,
-                        fare = pendingCallFare,
-                        detail = "상세 화면 출발지/목적지 추출",
-                        fingerprint = pendingCallFingerprint,
-                        actualOrigin = pendingActualOrigin,
-                        detailOrigin = detailOrigin,
-                        detailDestination = detailDestination
-                    )
+                if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
+                if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
+
+                val bothAddressesFound =
+                    pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()
+                if (bothAddressesFound || pendingDetailAddressAttempts >= 5) {
+                    if (pendingDetailOrigin.isNotBlank() || pendingDetailDestination.isNotBlank()) {
+                        appendAutomationReport(
+                            stage = "DETAIL_ADDRESSES_CAPTURED",
+                            origin = pendingCallOrigin,
+                            destination = pendingCallDestination,
+                            fare = pendingCallFare,
+                            detail = "상세 화면 출발지/목적지 추출",
+                            fingerprint = pendingCallFingerprint,
+                            actualOrigin = pendingActualOrigin,
+                            detailOrigin = pendingDetailOrigin,
+                            detailDestination = pendingDetailDestination
+                        )
+                        Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$pendingDetailOrigin, 상세목적지=$pendingDetailDestination")
+                    } else {
+                        Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 5회 확인했지만 추출하지 못함")
+                    }
                     pendingDetailAddressCaptured = true
-                    Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$detailOrigin, 상세목적지=$detailDestination")
-                } else if (pendingDetailAddressAttempts >= 5) {
-                    pendingDetailAddressCaptured = true
-                    Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 5회 확인했지만 추출하지 못함")
                 }
             }
 
@@ -1567,6 +1577,8 @@ class CallAccessibilityService : AccessibilityService() {
             pendingSince = System.currentTimeMillis()
             pendingDetailAddressCaptured = false
             pendingDetailAddressAttempts = 0
+            pendingDetailOrigin = ""
+            pendingDetailDestination = ""
             pendingActualOrigin = currentOrigin
             pendingCallOrigin = info.origin
             pendingCallDestination = info.destination
@@ -1823,6 +1835,8 @@ class CallAccessibilityService : AccessibilityService() {
                     pendingSince = System.currentTimeMillis()
                     pendingDetailAddressCaptured = false
                     pendingDetailAddressAttempts = 0
+                    pendingDetailOrigin = ""
+                    pendingDetailDestination = ""
                     pendingActualOrigin = currentOrigin
                     pendingCallOrigin = info.origin
                     pendingCallDestination = info.destination
@@ -2288,6 +2302,8 @@ class CallAccessibilityService : AccessibilityService() {
         pendingSince = 0L
         pendingDetailAddressCaptured = false
         pendingDetailAddressAttempts = 0
+        pendingDetailOrigin = ""
+        pendingDetailDestination = ""
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
         refreshGestureInProgress = false
@@ -2618,6 +2634,8 @@ class CallAccessibilityService : AccessibilityService() {
             pendingSince = System.currentTimeMillis()
             pendingDetailAddressCaptured = false
             pendingDetailAddressAttempts = 0
+            pendingDetailOrigin = ""
+            pendingDetailDestination = ""
             pendingActualOrigin = currentOrigin
             pendingCallOrigin = currentInfo.origin
             pendingCallDestination = currentInfo.destination
