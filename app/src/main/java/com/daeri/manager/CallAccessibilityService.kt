@@ -1367,7 +1367,7 @@ class CallAccessibilityService : AccessibilityService() {
                     popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
 
                 if (isTopPopup) {
-                    val popupInfo = analyzeCall(popupNode, allowEmbeddedPopupValues = true)
+                    val popupInfo = analyzeCall(popupNode, allowEmbeddedPopupValues = true, source = "상단 팝업")
                     if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
                         val popupFare = popupInfo.fare
                         val popupFingerprint = createFingerprint(popupInfo)
@@ -1543,7 +1543,7 @@ class CallAccessibilityService : AccessibilityService() {
             return false
         }
         val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
-        val info = analyzeCall(popupNode, allowEmbeddedPopupValues = true)
+        val info = analyzeCall(popupNode, allowEmbeddedPopupValues = true, source = "상단 팝업")
         if (info == null) {
             val analysisFailedAt = SystemClock.elapsedRealtime()
             val failedElapsedMs = (analysisFailedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
@@ -2079,7 +2079,7 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             val currentPopup = findTopPopupNode(currentRoot)
-            val currentInfo = currentPopup?.let { analyzeCall(it, allowEmbeddedPopupValues = true) }
+            val currentInfo = currentPopup?.let { analyzeCall(it, allowEmbeddedPopupValues = true, source = "상단 팝업") }
             val samePopupStillVisible =
                 currentInfo != null && createFingerprint(currentInfo) == fingerprint
 
@@ -3134,7 +3134,8 @@ class CallAccessibilityService : AccessibilityService() {
         fare: Int? = null,
         decision: String = "",
         detail: String = "",
-        fingerprint: String = ""
+        fingerprint: String = "",
+        source: String = ""
     ) {
         try {
             val now = System.currentTimeMillis()
@@ -3149,8 +3150,11 @@ class CallAccessibilityService : AccessibilityService() {
             // analyzeCall에서 만든 공통 콜 fingerprint를 기준으로 합친다.
             // fingerprint에는 정규화된 출발지/목적지/거리/콜 유형이 포함되고,
             // 전달되는 fingerprint에는 금액도 포함되어 있어 다른 콜을 무리하게 합치지 않는다.
+            val effectiveSource = source.ifBlank {
+                if (stage.startsWith("POPUP_")) "상단 팝업" else ""
+            }
             val key = if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
-                "CALL_DECISION|$fingerprint"
+                "CALL_DECISION|$effectiveSource|$fingerprint"
             } else {
                 // 그 외 보고서는 기존 기준을 그대로 유지한다.
                 listOf(
@@ -3184,6 +3188,7 @@ class CallAccessibilityService : AccessibilityService() {
             val item = JSONObject().apply {
                 put("time", now)
                 put("stage", stage)
+                put("source", effectiveSource)
                 put("origin", origin)
                 put("destination", destination)
                 if (fare != null) put("fare", fare) else put("fare", JSONObject.NULL)
@@ -3212,7 +3217,8 @@ class CallAccessibilityService : AccessibilityService() {
 
     private fun analyzeCall(
         card: AccessibilityNodeInfo,
-        allowEmbeddedPopupValues: Boolean = false
+        allowEmbeddedPopupValues: Boolean = false,
+        source: String = "하단 콜카드"
     ): CallInfo? {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
@@ -3224,7 +3230,8 @@ class CallAccessibilityService : AccessibilityService() {
                 stage = "PARSE_INCOMPLETE",
                 origin = currentOrigin,
                 decision = "콜 정보 인식 불완전",
-                detail = "금액인식=$hasFareValue, 거리인식=$hasDistanceValue, 화면텍스트=${items.joinToString(" | ") { it.text }.take(700)}"
+                detail = "금액인식=$hasFareValue, 거리인식=$hasDistanceValue, 화면텍스트=${items.joinToString(" | ") { it.text }.take(700)}",
+                source = source
             )
             return null
         }
@@ -3597,7 +3604,8 @@ class CallAccessibilityService : AccessibilityService() {
                 append("공란금액충족=$blankRuleFareMet; ")
                 append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
             },
-            fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|")
+            fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|"),
+            source = source
         )
 
         return CallInfo(
