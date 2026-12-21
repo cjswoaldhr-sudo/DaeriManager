@@ -2569,9 +2569,9 @@ class MainActivity : AppCompatActivity() {
             val decisionParts = decision.split(":", limit = 2)
             val decisionResult = decisionParts.firstOrNull()?.trim().orEmpty().ifBlank { decision }
             val decisionReason = decisionParts.getOrNull(1)?.trim().orEmpty()
-            addReportText("판정결과: $decisionResult", decisionColor, 14f, true, 12)
+            addReportText("★ 판정결과 ★: $decisionResult", decisionColor, 14f, true, 12)
             if (decisionReason.isNotBlank()) {
-                addReportText("사유: $decisionReason", 0xFF596579.toInt(), 12f, false, 4)
+                addReportText("사유: $decisionReason", 0xFFD93025.toInt(), 12f, false, 4)
             }
 
             if (detailLines.isNotEmpty()) {
