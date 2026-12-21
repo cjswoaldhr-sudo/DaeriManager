@@ -1149,7 +1149,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingExportStartTime: Long? = null
     private var pendingExportEndTime: Long? = null
 
-    private fun getUnifiedDiagnosticRows(): List<UnifiedDiagnosticRow> {
+    private fun getUnifiedDiagnosticRows(
+        startTime: Long? = null,
+        endTime: Long? = null
+    ): List<UnifiedDiagnosticRow> {
         val rows = mutableListOf<UnifiedDiagnosticRow>()
 
         val reports = try {
@@ -1160,23 +1163,34 @@ class MainActivity : AppCompatActivity() {
 
         for (i in 0 until reports.length()) {
             val item = reports.optJSONObject(i) ?: continue
+            val itemTime = item.optLong("time", 0L)
+            if (startTime != null && itemTime < startTime) continue
+            if (endTime != null && itemTime >= endTime) continue
             rows.add(
                 UnifiedDiagnosticRow(
-                    time = item.optLong("time", 0L),
-                    source = item.optString("source").ifBlank { "자동화(출처 미기록)" },
+                    time = itemTime,
+                    source = "자동화",
                     level = "INFO",
                     stage = item.optString("stage"),
                     origin = item.optString("origin").takeUnless { it == "null" }.orEmpty(),
                     destination = item.optString("destination").takeUnless { it == "null" }.orEmpty(),
                     fare = if (item.isNull("fare")) "" else item.optString("fare"),
                     decision = item.optString("decision"),
-                    detail = item.optString("detail")
+                    detail = buildString {
+                        val callSource = item.optString("source")
+                        if (callSource.isNotBlank()) append("콜출처=$callSource; ")
+                        append(item.optString("detail"))
+                    }
                 )
             )
         }
 
         val popupLogs = try {
-            collectorDatabase.getRecentPopupLogs(2000)
+            if (startTime != null && endTime != null) {
+                collectorDatabase.getPopupLogsBetween(startTime, endTime)
+            } else {
+                collectorDatabase.getRecentPopupLogs(2000)
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -1420,21 +1434,18 @@ class MainActivity : AppCompatActivity() {
         try {
             val start = pendingExportStartTime
             val end = pendingExportEndTime
-            val rows = getUnifiedDiagnosticRows()
-                .filter { start == null || it.time >= start }
-                .filter { end == null || it.time < end }
-                .sortedBy { it.time }
+            val rows = getUnifiedDiagnosticRows(start, end).sortedBy { it.time }
             fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
             val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
             val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
-            val lines = mutableListOf(
-                listOf("날짜", "시간", "로그종류", "수준", "단계", "출발지", "도착지", "금액(원)", "판정결과", "원본/세부내용")
-                    .joinToString(",") { csv(it) }
-            )
-            rows.forEach { row ->
-                val date = java.util.Date(row.time)
-                lines.add(
-                    listOf(
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write("\uFEFF")
+                writer.write(listOf("날짜", "시간", "로그종류", "수준", "단계", "출발지", "도착지", "금액(원)", "판정결과", "원본/세부내용")
+                    .joinToString(",") { csv(it) })
+                rows.forEach { row ->
+                    val date = java.util.Date(row.time)
+                    writer.newLine()
+                    writer.write(listOf(
                         dateFormat.format(date),
                         timeFormat.format(date),
                         row.source,
@@ -1445,13 +1456,8 @@ class MainActivity : AppCompatActivity() {
                         row.fare,
                         row.decision,
                         row.detail
-                    ).joinToString(",") { csv(it) }
-                )
-            }
-
-            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
-                writer.write("\uFEFF")
-                writer.write(lines.joinToString("\r\n"))
+                    ).joinToString(",") { csv(it) })
+                }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
 
             Toast.makeText(this, "선택한 1시간 통합 진단 로그 ${rows.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
@@ -2280,10 +2286,7 @@ class MainActivity : AppCompatActivity() {
                 else -> stage.ifBlank { "판정 기록" }
             }
 
-            val lines = mutableListOf(
-                listOf("시간", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
-                    .joinToString(",") { csv(it) }
-            )
+            var exportedCount = 0
 
             val dateFormat = java.text.SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss",
@@ -2306,22 +2309,49 @@ class MainActivity : AppCompatActivity() {
                 val fare = if (item.isNull("fare")) "" else item.optString("fare")
                 val decision = item.optString("decision")
                 val detail = automationReportDisplayDetail(item)
-
-                lines.add(
-                    listOf(time, strategy, stage, origin, destination, fare, decision, detail)
-                        .joinToString(",") { csv(it) }
-                )
+                val callSource = item.optString("source").ifBlank {
+                    if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
+                }
+                if (exportedCount == 0) {
+                    // 헤더는 파일을 연 직후 한 번만 기록한다.
+                }
+                exportedCount++
             }
 
-            // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙여 저장한다.
+            // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙이고 한 줄씩 기록한다.
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
-                writer.write(lines.joinToString("\r\n"))
+                writer.write(listOf("시간", "콜출처", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                    .joinToString(",") { csv(it) })
+                for (i in 0 until reports.length()) {
+                    val item = reports.optJSONObject(i) ?: continue
+                    if (!isUserFacingAutomationReport(item)) continue
+                    val timestamp = item.optLong("time")
+                    val start = pendingExportStartTime
+                    val end = pendingExportEndTime
+                    if (start != null && timestamp < start) continue
+                    if (end != null && timestamp >= end) continue
+                    val time = dateFormat.format(java.util.Date(timestamp))
+                    val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
+                    val stage = stageName(item.optString("stage"))
+                    val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+                    val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+                    val fare = if (item.isNull("fare")) "" else item.optString("fare")
+                    val decision = item.optString("decision")
+                    val detail = automationReportDisplayDetail(item)
+                    val callSource = item.optString("source").ifBlank {
+                        if (item.optString("stage").startsWith("POPUP_")) "상단 팝업" else "출처 미기록"
+                    }
+                    writer.newLine()
+                    writer.write(listOf(time, callSource, strategy, stage, origin, destination, fare, decision, detail)
+                        .joinToString(",") { csv(it) })
+                    exportedCount++
+                }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
 
             Toast.makeText(
                 this,
-                "선택한 1시간 자동화 판정 보고서 ${lines.size - 1}건을 CSV로 저장했습니다.",
+                "선택한 1시간 자동화 판정 보고서 ${exportedCount}건을 CSV로 저장했습니다.",
                 Toast.LENGTH_LONG
             ).show()
         } catch (e: Exception) {
