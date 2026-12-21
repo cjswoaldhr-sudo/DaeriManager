@@ -2712,19 +2712,6 @@ class CallAccessibilityService : AccessibilityService() {
         val currentInfo = matchedInfo
         val currentFare = currentInfo.fare
 
-        appendAutomationReport(
-            "CANDIDATE_SELECTED",
-            currentInfo.origin,
-            currentInfo.destination,
-            currentFare,
-            currentInfo.decision,
-            "상세확인 전체 탐색 최종 선택. 기존 우선순위 적용: " +
-                "경유우선=${waypointPriorityEnabled}, " +
-                "목적지 우선순위 점수=${getDestinationPriority(currentInfo.destination)}, " +
-                "금액=${currentFare}원, 누적 후보수=${scanCandidates.size}",
-            candidate.fingerprint
-        )
-
         if (
             !currentInfo.decision.startsWith("수락 후보") ||
             currentFare == null ||
@@ -2742,6 +2729,21 @@ class CallAccessibilityService : AccessibilityService() {
             scheduleNextTick()
             return
         }
+
+        val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean(PREF_WAYPOINT_PRIORITY, true)
+        appendAutomationReport(
+            "CANDIDATE_SELECTED",
+            currentInfo.origin,
+            currentInfo.destination,
+            currentFare,
+            currentInfo.decision,
+            "상세확인 전체 탐색 최종 선택. 기존 우선순위 적용: " +
+                "경유우선=${waypointPriorityEnabled}, " +
+                "목적지 우선순위 점수=${getDestinationPriority(currentInfo.destination)}, " +
+                "금액=${currentFare}원, 누적 후보수=${scanCandidates.size}",
+            candidate.fingerprint
+        )
 
         val card = matchedCard
 
