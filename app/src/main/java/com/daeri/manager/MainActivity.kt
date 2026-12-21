@@ -2474,7 +2474,7 @@ class MainActivity : AppCompatActivity() {
 
             if (values.containsKey("출발지일치")) {
                 detailLines.add(
-                    "출발지 전용 규칙: " + if (isNoRule(value("출발지일치"))) "어디서나 출발" else ruleDescription(value("출발지일치"))
+                    "출발지 전용 규칙: " + if (isNoRule(value("출발지일치"))) "없음" else ruleDescription(value("출발지일치"))
                 )
             }
             if (values.containsKey("공통일치")) {
