@@ -96,7 +96,9 @@ class CallCollectorService : AccessibilityService() {
             TAG,
             "[$stage] $message"
         )
-        if (::database.isInitialized) {
+        val diagnosticsEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        if (diagnosticsEnabled && ::database.isInitialized) {
             try {
                 database.addCollectorLog(level, stage, message)
             } catch (e: Exception) {
@@ -176,20 +178,24 @@ class CallCollectorService : AccessibilityService() {
 
         // 콜수집기에서도 자동수락과 완전히 같은 진단기를 사용한다.
         // 상세 화면을 읽는 중 발생한 이벤트도 제외하지 않고 같은 형식으로 기록한다.
-        val eventRoot = rootInActiveWindow
-        try {
-            val diagnostic = PopupAccessibilityDiagnostics.capture(
-                this, event, eventRoot, "콜수집기-상세콜카드"
-            )
-            if (!diagnostic.isNullOrBlank()) {
-                collectorLog("INFO", "팝업진단", diagnostic)
+        if (getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        ) {
+            val eventRoot = rootInActiveWindow
+            try {
+                val diagnostic = PopupAccessibilityDiagnostics.capture(
+                    this, event, eventRoot, "콜수집기-상세콜카드"
+                )
+                if (!diagnostic.isNullOrBlank()) {
+                    collectorLog("INFO", "팝업진단", diagnostic)
+                }
+            } catch (e: Exception) {
+                collectorLog(
+                    "ERROR",
+                    "팝업진단",
+                    "수집경로=콜수집기-상세콜카드; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                )
             }
-        } catch (e: Exception) {
-            collectorLog(
-                "ERROR",
-                "팝업진단",
-                "수집경로=콜수집기-상세콜카드; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
-            )
         }
 
         // 접근성 이벤트에서는 수집을 직접 실행하지 않는다.
