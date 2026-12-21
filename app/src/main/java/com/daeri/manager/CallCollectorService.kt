@@ -83,8 +83,6 @@ class CallCollectorService : AccessibilityService() {
     private var detailReturnWaitCount = 0
     private var detailReadAttempts = 0
     private val attemptedDetailKeys = mutableSetOf<String>()
-    // 팝업 원본 로그 중복 저장 방지용
-    private var lastPopupRawSignature = ""
 
     private fun collectorLog(level: String, stage: String, message: String) {
         Log.println(
@@ -175,28 +173,6 @@ class CallCollectorService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED
         ) return
-
-        // 콜수집기에서도 자동수락과 완전히 같은 진단기를 사용한다.
-        // 상세 화면을 읽는 중 발생한 이벤트도 제외하지 않고 같은 형식으로 기록한다.
-        if (getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
-        ) {
-            val eventRoot = rootInActiveWindow
-            try {
-                val diagnostic = PopupAccessibilityDiagnostics.capture(
-                    this, event, eventRoot, "콜수집기-상세콜카드"
-                )
-                if (!diagnostic.isNullOrBlank()) {
-                    collectorLog("INFO", "팝업진단", diagnostic)
-                }
-            } catch (e: Exception) {
-                collectorLog(
-                    "ERROR",
-                    "팝업진단",
-                    "수집경로=콜수집기-상세콜카드; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
-                )
-            }
-        }
 
         // 접근성 이벤트에서는 수집을 직접 실행하지 않는다.
         // 수집과 화면 이동은 cycleRunnable에서만 실행한다.
@@ -720,132 +696,6 @@ class CallCollectorService : AccessibilityService() {
             val child = node.getChild(i) ?: continue
             collectTextItems(child, result)
         }
-    }
-
-    /**
-     * 상단 팝업만 따로 확인하기 위한 간단 진단.
-     * 실제 팝업 영역을 분리하지 못하면 화면 전체를 팝업 크기로 오인하지 않는다.
-     */
-    private fun captureTopPopupDiagnostics(root: AccessibilityNodeInfo) {
-        val rootBounds = Rect()
-        root.getBoundsInScreen(rootBounds)
-        if (rootBounds.isEmpty) return
-
-        // 자동수락 쪽과 같은 방식으로 접근성 화면 트리를 원본에 가깝게 기록한다.
-        // 팝업 후보를 찾지 못하더라도 화면 전체 트리를 남겨 원인을 확인할 수 있게 한다.
-        val tree = StringBuilder()
-        var nodeCount = 0
-
-        fun dumpTree(node: AccessibilityNodeInfo, depth: Int) {
-            if (nodeCount >= 400 || tree.length >= 40000) return
-
-            nodeCount++
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            val text = node.text?.toString().orEmpty().replace('\n', ' ')
-            val description = node.contentDescription?.toString().orEmpty().replace('\n', ' ')
-
-            tree.append(
-                "NODE#" + nodeCount +
-                    " depth=" + depth +
-                    " package=" + node.packageName?.toString().orEmpty() +
-                    " class=" + node.className?.toString().orEmpty() +
-                    " id=" + node.viewIdResourceName.orEmpty() +
-                    " text=[" + text + "]" +
-                    " desc=[" + description + "]" +
-                    " bounds=" + bounds +
-                    " clickable=" + node.isClickable +
-                    " longClickable=" + node.isLongClickable +
-                    " focusable=" + node.isFocusable +
-                    " focused=" + node.isFocused +
-                    " selected=" + node.isSelected +
-                    " enabled=" + node.isEnabled +
-                    " visible=" + node.isVisibleToUser +
-                    " scrollable=" + node.isScrollable +
-                    " checkable=" + node.isCheckable +
-                    " checked=" + node.isChecked +
-                    " actions=" + node.actionList +
-                    "\n"
-            )
-
-            for (i in 0 until node.childCount) {
-                if (nodeCount >= 400 || tree.length >= 40000) break
-                val child = node.getChild(i) ?: continue
-                dumpTree(child, depth + 1)
-            }
-        }
-
-        dumpTree(root, 0)
-
-        var bestNode: AccessibilityNodeInfo? = null
-        var bestArea = Long.MAX_VALUE
-
-        fun findCandidate(node: AccessibilityNodeInfo) {
-            val items = mutableListOf<TextItem>()
-            collectTextItems(node, items)
-            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
-            val joined = texts.joinToString(" ")
-            val hasStart = texts.any {
-                it == "출발지" || it == "출발" || it.contains("출발지")
-            }
-            val hasDestination = texts.any {
-                it == "도착지" || it == "도착" || it.contains("도착지")
-            }
-            val hasCallValue = hasFare(items) || hasDistance(items) ||
-                Regex("""\d+\s*분""").containsMatchIn(joined)
-
-            val bounds = Rect()
-            node.getBoundsInScreen(bounds)
-            val area = bounds.width().coerceAtLeast(0).toLong() *
-                bounds.height().coerceAtLeast(0).toLong()
-
-            if (hasStart && hasDestination && hasCallValue &&
-                !bounds.isEmpty &&
-                bounds.top <= rootBounds.top + rootBounds.height() * 0.65f &&
-                area > 0L && area < bestArea
-            ) {
-                bestNode = node
-                bestArea = area
-            }
-
-            for (i in 0 until node.childCount) {
-                val child = node.getChild(i) ?: continue
-                findCandidate(child)
-            }
-        }
-
-        findCandidate(root)
-
-        val popup = bestNode
-        val popupBounds = Rect()
-        if (popup != null) popup.getBoundsInScreen(popupBounds)
-
-        // 후보가 잡히면 해당 영역의 텍스트를, 못 잡히면 전체 화면 텍스트를 남긴다.
-        val rawItems = mutableListOf<TextItem>()
-        collectTextItems(popup ?: root, rawItems)
-        // 텍스트 요약은 별도로 5천 자까지 두고, 전체 원문은 아래 트리에 보존한다.
-        val rawText = rawItems.joinToString(" | ") { it.text }.take(5000)
-
-        val signature = (
-            tree.toString() + "|root=" + rootBounds + "|popup=" + popupBounds
-        ).hashCode().toString()
-        if (signature == lastPopupRawSignature) return
-        lastPopupRawSignature = signature
-
-        val popupStatus = if (popup != null) {
-            "팝업 후보=감지; 팝업Bounds=" + popupBounds
-        } else {
-            "팝업 후보=미감지; 후보 조건에 맞지 않아 화면 전체 트리 기록"
-        }
-
-        val message =
-            "수집경로=콜수집기; " + popupStatus + "; 화면Bounds=" + rootBounds +
-                "; 기록노드수=" + nodeCount +
-                "; 텍스트항목수=" + rawItems.size +
-                "; 원본텍스트=[" + rawText + "]" +
-                "; ACCESSIBILITY_TREE=[" + tree.toString() + "]"
-
-        collectorLog("INFO", "팝업진단", message)
     }
 
     private fun isFare(text: String): Boolean {
