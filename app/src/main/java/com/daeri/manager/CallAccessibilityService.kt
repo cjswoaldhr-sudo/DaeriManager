@@ -1528,9 +1528,12 @@ class CallAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         allowAction: Boolean
     ): Boolean {
-        // 목록형 팝업을 먼저 찾고, 없으면 '출발/도착/실제 수익' 형태의 상세형 팝업 후보를 찾는다.
-        // 두 형태 모두 기존 analyzeCall 및 동일한 자동수락 판정으로 전달한다.
-        val popupNode = findTopPopupNode(root) ?: findTopPopupCandidateNode(root) ?: run {
+        val popupNode = findTopPopupNode(root) ?: run {
+            val candidate = findTopPopupCandidateNode(root)
+            if (candidate != null) {
+                captureTopPopupDiagnostics(candidate, null, "팝업 후보 발견, 필수 정보 인식 조건 미충족")
+                return false
+            }
             lastPopupFingerprint = ""
             lastPopupRawSignature = ""
             lastPopupActionFingerprint = ""
@@ -3561,18 +3564,22 @@ class CallAccessibilityService : AccessibilityService() {
         val matchedRule = selectedRule.rule
         val ruleConflict = selectedRule.conflict
 
-        // 공란 목적지 규칙은 목적지별 규칙이 하나도 맞지 않을 때만 기본값으로 사용한다.
-        // 예: 개별그룹 공란 20,000원 + 기본그룹 도고 40,000원이 있으면
-        // 도고는 기본그룹의 40,000원 규칙만 적용한다. 공란 20,000원이 이를 낮춰 우회하면 안 된다.
-        val blankRuleForAmount = matchedRule?.takeIf {
+        // 공란 목적지 규칙은 특정 목적지 규칙과 별개로 추가 금액 조건으로 검사한다.
+        // 출발지 전용 공란 규칙이 있으면 그것을 우선하고, 없으면 출발지 공통 공란 규칙을 사용한다.
+        val blankRuleForAmount = originSpecificRules.firstOrNull {
+            it.destination.isBlank()
+        } ?: defaultRules.firstOrNull {
             it.destination.isBlank()
         }
 
-        // 최종 선택된 규칙의 금액만 실제 최소 수락 금액으로 적용한다.
+        // 목적지 입력란에 저장된 금액을 그대로 실제 최소 수락 금액으로 사용한다.
         val adjustedMinPrice = matchedRule?.minPrice
         val blankRuleFareMet = blankRuleForAmount != null &&
                 fare != null && fare >= blankRuleForAmount.minPrice
-        val lowestApplicableMinPrice = adjustedMinPrice
+        val lowestApplicableMinPrice = listOfNotNull(
+            adjustedMinPrice,
+            blankRuleForAmount?.minPrice
+        ).minOrNull()
 
         val ruleDiagnostic =
             "규칙 진단: 경유=$hasWaypoint, " +
@@ -3656,9 +3663,9 @@ class CallAccessibilityService : AccessibilityService() {
             isRecommendedFare && recommendedFareEnabled ->
                 "수락 후보: 추천가 적용 (최소 금액 제한 해제)"
 
-            adjustedMinPrice != null && fare >= adjustedMinPrice ->
-                if (blankRuleFareMet) {
-                    "수락 후보: 공란 목적지 기본 최소 금액 충족"
+            (adjustedMinPrice != null && fare >= adjustedMinPrice) || blankRuleFareMet ->
+                if (blankRuleFareMet && (adjustedMinPrice == null || fare < adjustedMinPrice)) {
+                    "수락 후보: 공란 목적지 추가 최소 금액 조건 충족"
                 } else {
                     "수락 후보: 출발지/도착지 및 최소 금액 조건 충족"
                 }
