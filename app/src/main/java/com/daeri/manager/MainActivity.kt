@@ -1756,7 +1756,7 @@ class MainActivity : AppCompatActivity() {
                 val raw = preferences.getString("automationReports", "[]") ?: "[]"
                 val reports = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
                 val times = (0 until reports.length()).mapNotNull { index ->
-                    reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
+                    reports.optJSONObject(index)?.takeIf { isAutomationDiagnosticRow(it) }
                         ?.optLong("time")?.takeIf { it > 0L }
                 }
                 showHourlyExportPicker(
@@ -1878,10 +1878,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 자동화 판정보고서는 콜 한 건의 최종 분석 결과만 표시한다.
-    // 감지/파싱/클릭/처리시간 등 기술 기록은 통합 진단로그에만 남긴다.
+    // 자동화 판정보고서에는 콜 한 건의 최종 판정만 표시한다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
         item.optString("stage") == "CALL_DECISION"
+
+    // 메인 화면의 자동화 진단 요약/진단 CSV는 기존 상세 기록을 계속 사용한다.
+    private fun isAutomationDiagnosticRow(item: JSONObject): Boolean =
+        item.optString("stage") in setOf(
+            "CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
+            "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
+            "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
+            "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED",
+            "POPUP_PARSE_TIMING"
+        )
 
     private fun reportDistanceKm(item: JSONObject): Double? {
         val parts = item.optString("fingerprint").split("|")
@@ -2450,11 +2459,17 @@ class MainActivity : AppCompatActivity() {
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
             if (values.containsKey("제휴")) detailLines.add("제휴콜: ${yesNo("제휴")}")
             if (values.containsKey("경유")) detailLines.add("경유: ${yesNo("경유")}")
-            if (values.containsKey("추천가")) detailLines.add("추천 요금: ${yesNo("추천가")}")
+            if (values.containsKey("추천가")) detailLines.add("추천요금: ${yesNo("추천가")}");
 
             if (values.containsKey("블랙리스트")) {
-                val matchedWord = clean(value("블랙리스트"))
-                detailLines.add(if (matchedWord.isBlank()) "블랙리스트: 미확인" else "블랙리스트: 확인 · $matchedWord 일치")
+                val rawBlacklist = value("블랙리스트")
+                val matchedWord = clean(rawBlacklist)
+                val blacklistResult = when {
+                    rawBlacklist.equals("없음", ignoreCase = true) -> "해당 없음"
+                    matchedWord.isNotBlank() -> "$matchedWord 일치"
+                    else -> "확인 불가"
+                }
+                detailLines.add("블랙리스트: $blacklistResult")
             }
 
             if (values.containsKey("출발지일치")) {
