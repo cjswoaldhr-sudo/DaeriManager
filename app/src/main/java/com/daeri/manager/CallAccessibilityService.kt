@@ -2447,8 +2447,40 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 현재 화면에 보이는 하단 콜을 빠짐없이 판정한다.
         cards.forEachIndexed { index, card ->
+            val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
+
+            val sessionDecisionKey = fingerprint + "|" + (info.fare ?: -1)
+            if (automationSessionDecisionKeys.add(sessionDecisionKey)) {
+                if (automationSessionDecisionKeys.size > 3000) automationSessionDecisionKeys.clear()
+                appendAutomationReport(
+                    stage = "AUTOMATION_CALL_DECISION",
+                    origin = info.origin,
+                    destination = info.destination,
+                    fare = info.fare,
+                    decision = info.decision,
+                    detail = "상세확인 탐색 중 콜 분석. 거리=" + info.distance +
+                        ", 제휴=" + info.isAffiliate + ", 경유=" + info.hasWaypoint +
+                        ", 추천가=" + info.isRecommendedFare + "; 판정=" + info.decision +
+                        "; 발견유형=하단 일반 콜카드",
+                    fingerprint = fingerprint,
+                    source = "하단 일반 콜카드",
+                    actualOrigin = currentOrigin
+                )
+            }
+
+            if (lowerCardTimingFingerprints.add(fingerprint)) {
+                if (lowerCardTimingFingerprints.size > 1000) lowerCardTimingFingerprints.clear()
+                val elapsed = (SystemClock.elapsedRealtime() - detectedAtElapsedMs).coerceAtLeast(0L)
+                val timingMessage =
+                    "발견유형=하단 일반 콜카드; 하단 콜카드 발견→정보 추출 및 판정 완료 ${elapsed}ms"
+                Log.i(TAG_ACTION, "[처리시간] $timingMessage")
+                appendAutomationReport(
+                    "CALL_TIMING", info.origin, info.destination, info.fare,
+                    info.decision, timingMessage, fingerprint
+                )
+            }
 
             if (info.isAffiliate) affiliateCount++ else normalCount++
             if (!info.decision.startsWith("수락 후보")) return@forEachIndexed
@@ -2665,6 +2697,17 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingCallDestination = popupInfo.destination
                 pendingCallFare = popupInfo.fare
                 pendingCallFingerprint = createFingerprint(popupInfo)
+                appendAutomationReport(
+                    "CANDIDATE_SELECTED",
+                    popupInfo.origin,
+                    popupInfo.destination,
+                    popupInfo.fare,
+                    popupInfo.decision,
+                    "상세확인 전체 탐색 최종 선택. 상단 팝업 우선 확인 후 선택, " +
+                        "목적지 우선순위 점수=${getDestinationPriority(popupInfo.destination)}, " +
+                        "금액=${popupInfo.fare}원, 누적 후보수=${scanCandidates.size}",
+                    candidate.fingerprint
+                )
                 appendAutomationReport(
                     "POPUP_ACCEPT_CLICKED", popupInfo.origin, popupInfo.destination,
                     popupInfo.fare, popupInfo.decision,
