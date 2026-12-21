@@ -1474,7 +1474,6 @@ class MainActivity : AppCompatActivity() {
             }.distinctBy { it.first }.sortedByDescending { it.first }
 
             val dayFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
-            val dateTimeFormat = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA)
             val labels = periods.map { (start, end) ->
                 if (weekly) {
                     "${dayFormat.format(java.util.Date(start))} 주간  (월 19:00 ~ 다음 주 월 05:00)"
@@ -1484,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             AlertDialog.Builder(this)
-                .setTitle(if (weekly) "$title\\n내보낼 주간 근무일을 선택해줘." else "$title\\n내보낼 근무일을 선택해줘.")
+                .setTitle(if (weekly) "$title\n내보낼 주간 근무일을 선택해줘." else "$title\n내보낼 근무일을 선택해줘.")
                 .setItems(labels.toTypedArray()) { _, which ->
                     val (start, end) = periods[which]
                     val fileLabel = if (weekly) {
@@ -1501,7 +1500,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("$title\\n추출 단위를 선택해줘.")
+            .setTitle("$title\n추출 단위를 선택해줘.")
             .setItems(arrayOf("하루 단위 (19:00 ~ 다음 날 05:00)", "일주일 단위 (월요일 19:00 ~ 다음 주 월요일 05:00)")) { _, which ->
                 showPeriods(weekly = which == 1)
             }
