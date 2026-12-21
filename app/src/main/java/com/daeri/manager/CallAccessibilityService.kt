@@ -1755,7 +1755,6 @@ class CallAccessibilityService : AccessibilityService() {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if (!bounds.isEmpty &&
-                node.isClickable &&
                 bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
                 hasTopPopupDurationMarker(node)
             ) {
@@ -1891,6 +1890,7 @@ class CallAccessibilityService : AccessibilityService() {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if (!bounds.isEmpty &&
+                node.isClickable &&
                 bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
                 hasTopPopupDurationMarker(node)
             ) {
