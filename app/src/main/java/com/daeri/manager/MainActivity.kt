@@ -1896,6 +1896,7 @@ class MainActivity : AppCompatActivity() {
         if (normalize(a.optString("origin")) != normalize(b.optString("origin"))) return false
         if (normalize(a.optString("destination")) != normalize(b.optString("destination"))) return false
         if (a.optInt("fare", -1) != b.optInt("fare", -1)) return false
+        if (kotlin.math.abs(a.optLong("time", 0L) - b.optLong("time", 0L)) > 10 * 60 * 1000L) return false
         val da = reportDistanceKm(a)
         val db = reportDistanceKm(b)
         return if (da != null && db != null) kotlin.math.abs(da - db) <= 1.0
