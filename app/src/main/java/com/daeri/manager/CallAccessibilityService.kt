@@ -3145,11 +3145,9 @@ class CallAccessibilityService : AccessibilityService() {
             val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             val strategy = prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT"
 
-            // CALL_DECISION은 팝업과 하단 콜카드가 같은 콜을 각각 분석할 수 있다.
-            // 이때 화면별 텍스트/세부내역 차이 때문에 중복 저장되지 않도록,
-            // analyzeCall에서 만든 공통 콜 fingerprint를 기준으로 합친다.
-            // fingerprint에는 정규화된 출발지/목적지/거리/콜 유형이 포함되고,
-            // 전달되는 fingerprint에는 금액도 포함되어 있어 다른 콜을 무리하게 합치지 않는다.
+            // 같은 화면에서 반복 분석된 동일 콜은 fingerprint로 중복을 줄인다.
+            // 상단 팝업과 하단 콜카드는 source가 달라 별도 기록으로 보존한다.
+            // fingerprint에는 정규화된 출발지/목적지/거리/콜 유형과 금액이 포함된다.
             val effectiveSource = source.ifBlank {
                 if (stage.startsWith("POPUP_")) "상단 팝업" else ""
             }
@@ -3168,7 +3166,7 @@ class CallAccessibilityService : AccessibilityService() {
                 if (stage == "CALL_DECISION") {
                     Log.d(
                         TAG_RESULT,
-                        "팝업/일반 콜카드 판정보고서 중복 통합: " +
+                        "동일 출처 콜 판정보고서 중복 억제: " +
                                 "${origin} → ${destination}, ${fare ?: 0}원"
                     )
                 }
