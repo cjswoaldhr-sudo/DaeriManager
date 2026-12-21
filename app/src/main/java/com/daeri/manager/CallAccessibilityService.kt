@@ -35,6 +35,7 @@ class CallAccessibilityService : AccessibilityService() {
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+        private const val PREF_AUTO_REFRESH_ENABLED = "autoRefreshEnabled"
         private const val DEFAULT_ORIGIN_DISTANCE = 3.0
 
         private const val SCAN_SWIPE_DURATION = 260L
@@ -145,6 +146,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var stopOverlayParams: WindowManager.LayoutParams? = null
     private var strategyOverlay: TextView? = null
     private var strategyOverlayParams: WindowManager.LayoutParams? = null
+    private var refreshOverlay: TextView? = null
+    private var refreshOverlayParams: WindowManager.LayoutParams? = null
     private var exitTargetOverlay: TextView? = null
     private var exitTargetParams: WindowManager.LayoutParams? = null
 
@@ -689,9 +692,131 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             createStrategyOverlay(savedX, savedY)
+            createRefreshOverlay(savedX, savedY)
             updateStopOverlay()
         } catch (e: Exception) {
             Log.e(TAG_ACTION, "정지 버튼 표시 실패", e)
+        }
+    }
+
+    // --------------------------------------------------
+    // 자동 새로고침 ON/OFF 플로팅 버튼
+    // --------------------------------------------------
+
+    private fun isAutoRefreshEnabled(): Boolean =
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean(PREF_AUTO_REFRESH_ENABLED, true)
+
+    private fun createRefreshOverlay(savedX: Int, savedY: Int) {
+        if (refreshOverlay != null || permanentlyClosed) return
+
+        val button = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setPadding(14, 8, 14, 8)
+            gravity = Gravity.CENTER
+            isClickable = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            elevation = 10f
+            setOnClickListener { toggleAutoRefresh() }
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = savedX
+            y = savedY
+        }
+
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.addView(button, params)
+            refreshOverlay = button
+            refreshOverlayParams = params
+            button.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updateRefreshOverlayPosition()
+            }
+            updateRefreshOverlay()
+            updateRefreshOverlayPosition()
+            Log.d(TAG_ACTION, "자동 새로고침 플로팅 버튼 표시")
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "자동 새로고침 플로팅 버튼 표시 실패", e)
+        }
+    }
+
+    private fun toggleAutoRefresh() {
+        val next = !isAutoRefreshEnabled()
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREF_AUTO_REFRESH_ENABLED, next)
+            .apply()
+
+        updateRefreshOverlay()
+        if (next) {
+            Log.w(TAG_ACTION, "자동 새로고침 ON: 자동 새로고침을 다시 사용합니다.")
+        } else {
+            Log.w(TAG_ACTION, "자동 새로고침 OFF: 새로고침 터치는 중단하고 콜 감지/판정은 계속합니다.")
+        }
+    }
+
+    private fun updateRefreshOverlay() {
+        refreshOverlay?.post {
+            val button = refreshOverlay ?: return@post
+            if (isAutoRefreshEnabled()) {
+                button.text = "↻  새로고침 ON"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(35, 115, 85))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(115, 210, 170))
+                }
+            } else {
+                button.text = "↻  새로고침 OFF"
+                button.background = GradientDrawable().apply {
+                    setColor(Color.rgb(95, 95, 100))
+                    cornerRadius = 40f
+                    setStroke(2, Color.rgb(175, 175, 180))
+                }
+            }
+        }
+    }
+
+    private fun updateRefreshOverlayPosition() {
+        val refreshButton = refreshOverlay ?: return
+        val refreshParams = refreshOverlayParams ?: return
+        val strategyButton = strategyOverlay ?: return
+        val strategyParams = strategyOverlayParams ?: return
+
+        var strategyHeight = strategyButton.height
+        if (strategyHeight <= 0) {
+            strategyButton.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                ),
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                )
+            )
+            strategyHeight = strategyButton.measuredHeight
+        }
+
+        val gap = (8 * resources.displayMetrics.density).toInt()
+        val newX = strategyParams.x
+        val newY = strategyParams.y + strategyHeight + gap
+        if (refreshParams.x == newX && refreshParams.y == newY) return
+
+        refreshParams.x = newX
+        refreshParams.y = newY
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.updateViewLayout(refreshButton, refreshParams)
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "새로고침 버튼 위치 동기화 실패", e)
         }
     }
 
@@ -1012,10 +1137,22 @@ class CallAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.e(TAG_ACTION, "전략 버튼 위치 동기화 실패", e)
         }
+        updateRefreshOverlayPosition()
     }
 
     private fun removeStopOverlay() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        refreshOverlay?.let { button ->
+            try {
+                wm.removeViewImmediate(button)
+                Log.d(TAG_ACTION, "새로고침 플로팅 버튼 제거 성공")
+            } catch (e: Exception) {
+                Log.e(TAG_ACTION, "새로고침 플로팅 버튼 제거 실패", e)
+            }
+        }
+        refreshOverlay = null
+        refreshOverlayParams = null
 
         strategyOverlay?.let { button ->
             try {
@@ -2428,6 +2565,11 @@ class CallAccessibilityService : AccessibilityService() {
     private fun refreshCallList() {
         if (!automationEnabled || refreshGestureInProgress) return
 
+        if (!isAutoRefreshEnabled()) {
+            scheduleNextTick()
+            return
+        }
+
         val root = rootInActiveWindow
 
         if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
@@ -2457,7 +2599,7 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun performRealTouch(x: Float, y: Float) {
-        if (!automationEnabled || refreshGestureInProgress) return
+        if (!automationEnabled || !isAutoRefreshEnabled() || refreshGestureInProgress) return
 
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
