@@ -1546,7 +1546,7 @@ class MainActivity : AppCompatActivity() {
 
     // 자동화 판정보고서에는 콜 한 건의 최종 판정만 표시한다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
-        item.optString("stage") == "CALL_DECISION"
+        item.optString("stage") in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")
 
     /**
      * 상세 화면에서 나중에 수집한 주소 기록을 최초 콜 판정 행에 합쳐 표시한다.
@@ -1580,7 +1580,7 @@ class MainActivity : AppCompatActivity() {
     // 메인 화면의 자동화 진단 요약/진단 CSV는 기존 상세 기록을 계속 사용한다.
     private fun isAutomationDiagnosticRow(item: JSONObject): Boolean =
         item.optString("stage") in setOf(
-            "CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
+            "CALL_DECISION", "AUTOMATION_CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
             "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
             "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
             "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED",
@@ -1628,8 +1628,11 @@ class MainActivity : AppCompatActivity() {
             } else {
                 // 같은 콜이 상단 팝업과 하단 목록 양쪽에서 잡혔다면 상단 기록을 대표로 표시한다.
                 val previous = unique[duplicateIndex]
-                if (isTopPopupAutomationReport(item) &&
-                    !isTopPopupAutomationReport(previous)
+                val itemIsPopup = isTopPopupAutomationReport(item)
+                val previousIsPopup = isTopPopupAutomationReport(previous)
+                val itemIsNewer = item.optLong("time", 0L) > previous.optLong("time", 0L)
+                if ((itemIsPopup && !previousIsPopup) ||
+                    (itemIsPopup == previousIsPopup && itemIsNewer)
                 ) {
                     unique[duplicateIndex] = item
                 }
@@ -1783,7 +1786,7 @@ class MainActivity : AppCompatActivity() {
                 "\"" + value.replace("\"", "\"\"") + "\""
 
             fun stageName(stage: String): String = when (stage) {
-                "CALL_DECISION" -> "콜 판정"
+                "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
                 "DETAIL_ENTER_FAILED" -> "상세 진입 실패"
@@ -1930,7 +1933,7 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
             val stage = when (item.optString("stage")) {
-                "CALL_DECISION" -> "콜 판정"
+                "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
                 "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
