@@ -418,23 +418,26 @@ class CallAccessibilityService : AccessibilityService() {
                 event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)
         ) return
 
-        // 상단 팝업 원본 진단은 자동수락 ON/OFF와 무관하게 항상 수집한다.
-        // 팝업 내용이 접근성 트리에 없더라도 이벤트/창/노드 구조 자체를 남긴다.
+        // 통합 진단 로그 수집이 켜진 경우에만 큰 접근성 트리 원본을 저장한다.
         val diagnosticRoot = rootInActiveWindow
-        try {
-            val diagnostic = PopupAccessibilityDiagnostics.capture(
-                this, event, diagnosticRoot, "상시-상단팝업원본"
-            )
-            if (!diagnostic.isNullOrBlank()) {
-                popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG_RESULT, "상시 상단 팝업 원본 진단 실패: ${e.message}", e)
+        if (getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        ) {
             try {
-                popupDiagnosticsDatabase.addCollectorLog(
-                    "ERROR", "팝업진단", "수집경로=상시-상단팝업원본; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                val diagnostic = PopupAccessibilityDiagnostics.capture(
+                    this, event, diagnosticRoot, "상시-상단팝업원본"
                 )
-            } catch (_: Exception) {}
+                if (!diagnostic.isNullOrBlank()) {
+                    popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_RESULT, "상시 상단 팝업 원본 진단 실패: ${e.message}", e)
+                try {
+                    popupDiagnosticsDatabase.addCollectorLog(
+                        "ERROR", "팝업진단", "수집경로=상시-상단팝업원본; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                    )
+                } catch (_: Exception) {}
+            }
         }
         val root = diagnosticRoot ?: return
 
@@ -1779,6 +1782,10 @@ class CallAccessibilityService : AccessibilityService() {
         info: CallInfo?,
         parseMessage: String
     ) {
+        if (!getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        ) return
+
         val popupBounds = Rect()
         popupNode.getBoundsInScreen(popupBounds)
         val tree = StringBuilder()
