@@ -1666,17 +1666,15 @@ class CallAccessibilityService : AccessibilityService() {
             if (fingerprint == lastPopupActionFingerprint) return true
             val instantMode = isInstantStrategy()
             if (instantMode) {
-                val accept = findTextNode(popupNode, "수락")
-                val clickTarget = if (accept != null) "접근성 수락 노드" else "수락 노드 미발견 - 팝업 본체 대체 클릭"
+                val clickTarget = "조건 충족 팝업 본체"
                 Log.w(TAG_ACTION, "상단 팝업 선택 클릭 시도: 대상=$clickTarget, bounds=$bounds")
                 appendAutomationReport(
                     "POPUP_SELECT_CLICK_ATTEMPT", info.origin, info.destination, info.fare,
-                    info.decision, "상단 팝업 선택 클릭 시도, 대상=$clickTarget, bounds=$bounds", fingerprint
+                    info.decision, "조건 충족 후 팝업 본체 클릭 시도, bounds=$bounds", fingerprint
                 )
                 val popupClickStartedAt = SystemClock.elapsedRealtime()
-                // 명시적인 수락 버튼 노드가 없으면 팝업 본체를 대체 클릭하지 않는다.
-                val clicked = accept != null &&
-                    clickNodeOrClickableAncestor(accept, popupNode)
+                // 상단 팝업에는 별도 수락 버튼이 없다. 조건 충족 시 팝업 본체를 눌러 상세페이지로 진입한다.
+                val clicked = clickNodeOrClickableAncestor(popupNode, root)
                 val popupClickCompletedAt = SystemClock.elapsedRealtime()
                 val popupDecisionAt =
                     callDecisionCompletedAt[fingerprint] ?: popupClickStartedAt
