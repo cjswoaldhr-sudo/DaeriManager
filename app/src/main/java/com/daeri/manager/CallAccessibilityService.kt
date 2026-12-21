@@ -1025,9 +1025,9 @@ class CallAccessibilityService : AccessibilityService() {
         if (strategyOverlay != null || permanentlyClosed) return
 
         val button = TextView(this).apply {
-            textSize = 12f
+            textSize = 11f
             setTextColor(Color.WHITE)
-            setPadding(18, 10, 18, 10)
+            setPadding(14, 8, 14, 8)
             gravity = Gravity.CENTER
             isClickable = true
             typeface = android.graphics.Typeface.DEFAULT_BOLD
