@@ -1961,7 +1961,7 @@ class MainActivity : AppCompatActivity() {
                     .joinToString(",") { csv(it) })
                 for (i in 0 until reports.length()) {
                     val item = reports.optJSONObject(i) ?: continue
-                    if (!isUserFacingAutomationReport(item)) continue
+                    if (!isAutomationDiagnosticRow(item)) continue
                     val timestamp = item.optLong("time", 0L)
                     val start = pendingExportStartTime
                     val end = pendingExportEndTime
@@ -2025,7 +2025,7 @@ class MainActivity : AppCompatActivity() {
         for (i in 0 until reports.length()) {
             val item = reports.optJSONObject(i) ?: continue
             val time = item.optLong("time", 0L)
-            if (time >= startOfToday && time < endOfToday && isUserFacingAutomationReport(item)) {
+            if (time >= startOfToday && time < endOfToday && isAutomationDiagnosticRow(item)) {
                 todayItems.add(item)
             }
         }
