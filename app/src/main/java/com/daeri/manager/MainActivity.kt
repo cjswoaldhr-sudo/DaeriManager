@@ -1108,7 +1108,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     // --------------------------------------------------
-    // 통합 진단 로그: 화면에는 자동화 기록 표시, CSV에는 상단 팝업 원본/파싱 기록도 포함
+    // 통합 진단 로그: 자동화 판정 기록 표시 및 CSV 내보내기
     // --------------------------------------------------
 
     private data class UnifiedDiagnosticRow(
@@ -1165,31 +1165,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val popupLogs = try {
-            if (startTime != null && endTime != null) {
-                collectorDatabase.getPopupLogsBetween(startTime, endTime)
-            } else {
-                collectorDatabase.getRecentPopupLogs(2000)
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        popupLogs.forEach { log ->
-            rows.add(
-                UnifiedDiagnosticRow(
-                    time = log.logTime,
-                    source = "팝업접근성",
-                    level = log.level,
-                    stage = log.stage,
-                    origin = "",
-                    destination = "",
-                    fare = "",
-                    decision = "",
-                    detail = log.message
-                )
-            )
-        }
 
         return rows.sortedByDescending { it.time }
     }
@@ -1239,13 +1214,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("통합 진단 로그 비우기")
-                    .setMessage("자동화 진단 기록 전체와 상단 팝업 원본/파싱 기록 전체를 삭제할까요? 콜 수집 데이터와 설정은 유지됩니다.")
+                    .setMessage("자동화 진단 기록 전체를 삭제할까요? 콜 수집 데이터와 설정은 유지됩니다.")
                     .setPositiveButton("삭제") { _, _ ->
                         try {
-                            // 통합 진단로그의 자동화 기록과 팝업 접근성 기록을 모두 삭제한다.
-                            // 콜 수집 데이터(calls)와 앱 설정은 유지한다.
+                            // 자동화 진단 기록만 삭제한다. 콜 수집 데이터와 앱 설정은 유지한다.
                             preferences.edit().putString("automationReports", "[]").apply()
-                            collectorDatabase.clearPopupLogs()
                             refreshUnifiedDiagnostics()
                             Toast.makeText(this@MainActivity, "통합 진단 로그 전체를 비웠습니다.", Toast.LENGTH_SHORT).show()
                         } catch (e: Exception) {
