@@ -1878,16 +1878,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 자동화판정보고서에는 실제 콜 판정/처리 결과만 표시한다.
-    // 팝업 원본 트리, 감지 이벤트, X 버튼 탐색 등 기술 기록은 통합 진단로그에만 남긴다.
+    // 자동화 판정보고서는 콜 한 건의 최종 분석 결과만 표시한다.
+    // 감지/파싱/클릭/처리시간 등 기술 기록은 통합 진단로그에만 남긴다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
-        item.optString("stage") in setOf(
-            "CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
-            "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
-            "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
-            "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED",
-            "POPUP_PARSE_TIMING"
-        )
+        item.optString("stage") == "CALL_DECISION"
+
+    private fun reportDistanceKm(item: JSONObject): Double? {
+        val parts = item.optString("fingerprint").split("|")
+        val raw = parts.lastOrNull().orEmpty()
+        return Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+            .find(raw)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+    }
+
+    private fun sameAutomationReportCall(a: JSONObject, b: JSONObject): Boolean {
+        fun normalize(value: String): String =
+            value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+        if (normalize(a.optString("origin")) != normalize(b.optString("origin"))) return false
+        if (normalize(a.optString("destination")) != normalize(b.optString("destination"))) return false
+        if (a.optInt("fare", -1) != b.optInt("fare", -1)) return false
+        val da = reportDistanceKm(a)
+        val db = reportDistanceKm(b)
+        return if (da != null && db != null) kotlin.math.abs(da - db) <= 1.0
+        else a.optString("fingerprint") == b.optString("fingerprint")
+    }
+
+    private fun uniqueAutomationReports(items: List<JSONObject>): List<JSONObject> {
+        val unique = mutableListOf<JSONObject>()
+        items.forEach { item ->
+            if (unique.none { previous -> sameAutomationReportCall(previous, item) }) {
+                unique.add(item)
+            }
+        }
+        return unique
+    }
 
     private fun automationReportDisplayDetail(item: JSONObject): String =
         when (item.optString("stage")) {
@@ -2368,9 +2391,11 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
         }
 
-        val visibleReports = (0 until reports.length()).mapNotNull { index ->
-            reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
-        }
+        val visibleReports = uniqueAutomationReports(
+            (0 until reports.length()).mapNotNull { index ->
+                reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
+            }
+        )
         if (visibleReports.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("자동화 판정 보고서")
@@ -2421,7 +2446,8 @@ class MainActivity : AppCompatActivity() {
 
             val decision = item.optString("decision").ifBlank { "판정 내용 없음" }
             val detailLines = mutableListOf<String>()
-            if (values.containsKey("제휴")) detailLines.add("제휴 콜: ${yesNo("제휴")}")
+            detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
+            if (values.containsKey("제휴")) detailLines.add("제휴콜: ${yesNo("제휴")}")
             if (values.containsKey("경유")) detailLines.add("경유: ${yesNo("경유")}")
             if (values.containsKey("추천가")) detailLines.add("추천 요금: ${yesNo("추천가")}")
 
@@ -2498,7 +2524,9 @@ class MainActivity : AppCompatActivity() {
                     else -> "출처 미기록"
                 }
             }
-            addReportText("[$time] $strategy · $stage · $reportSource", 0xFF687385.toInt(), 11f, true)
+            val reportDateTime = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.KOREA)
+                .format(java.util.Date(item.optLong("time")))
+            addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText(fare, 0xFF202A38.toInt(), 16f, true, 5)
             if (origin.isNotBlank()) {
                 addReportText("▶ 출발지  $origin", 0xFF65A844.toInt(), 13f, true, 8)
@@ -2512,8 +2540,13 @@ class MainActivity : AppCompatActivity() {
                 decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF65A844.toInt()
                 else -> 0xFF263238.toInt()
             }
-            addReportText("★ 판정결과 ★", Color.BLACK, 14f, true, 12)
-            addReportText(decision, decisionColor, 14f, true, 4)
+            val decisionParts = decision.split(":", limit = 2)
+            val decisionResult = decisionParts.firstOrNull()?.trim().orEmpty().ifBlank { decision }
+            val decisionReason = decisionParts.getOrNull(1)?.trim().orEmpty()
+            addReportText("판정결과: $decisionResult", decisionColor, 14f, true, 12)
+            if (decisionReason.isNotBlank()) {
+                addReportText("사유: $decisionReason", 0xFF596579.toInt(), 12f, false, 4)
+            }
 
             if (detailLines.isNotEmpty()) {
                 addReportText("▶ 세부판정내역", 0xFF26374A.toInt(), 13f, true, 12)
