@@ -3531,7 +3531,12 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             // 목적지 공란 규칙은 구체적인 목적지 규칙이 없을 때만 안전망으로 사용한다.
-            val fallback = rules.firstOrNull { it.destination.isBlank() }
+            // 공란 규칙끼리는 개별(priority=2)을 기본(priority=1)보다 우선한다.
+            val fallback = rules.firstOrNull {
+                it.destination.isBlank() && it.priority == 2
+            } ?: rules.firstOrNull {
+                it.destination.isBlank() && it.priority == 1
+            }
             return RuleSelection(
                 rule = fallback,
                 priority = 0
@@ -3560,6 +3565,16 @@ class CallAccessibilityService : AccessibilityService() {
                     (defaultSelection.rule != null || defaultSelection.conflict != null) ->
                 defaultSelection
 
+            specificOriginSelection.rule != null && defaultSelection.rule != null -> {
+                // 목적지 지정 규칙이 하나도 없을 때 공란 규칙끼리는
+                // 개별그룹(priority=2)을 기본그룹(priority=1)보다 우선한다.
+                if (specificOriginSelection.rule.priority >= defaultSelection.rule.priority) {
+                    specificOriginSelection
+                } else {
+                    defaultSelection
+                }
+            }
+
             specificOriginSelection.rule != null ->
                 specificOriginSelection
 
@@ -3577,10 +3592,18 @@ class CallAccessibilityService : AccessibilityService() {
         val blankRuleForAmount = if (matchedRule != null && matchedRule.destination.isNotBlank()) {
             null
         } else {
-            originSpecificRules.firstOrNull {
-                it.destination.isBlank()
-            } ?: defaultRules.firstOrNull {
-                it.destination.isBlank()
+            val originBlankRule = originSpecificRules
+                .filter { it.destination.isBlank() }
+                .maxByOrNull { it.priority }
+            val defaultBlankRule = defaultRules
+                .filter { it.destination.isBlank() }
+                .maxByOrNull { it.priority }
+
+            when {
+                originBlankRule == null -> defaultBlankRule
+                defaultBlankRule == null -> originBlankRule
+                originBlankRule.priority >= defaultBlankRule.priority -> originBlankRule
+                else -> defaultBlankRule
             }
         }
 
