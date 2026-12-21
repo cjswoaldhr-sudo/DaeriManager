@@ -27,12 +27,9 @@ class CollectorActivity : Activity() {
     private lateinit var summaryText: TextView
     private lateinit var toggleButton: Button
     private lateinit var dateListContainer: LinearLayout
-    private lateinit var logListContainer: LinearLayout
-    private var logsExpanded = false
 
     private val expandedDates = mutableSetOf<String>()
     private var pendingExportDate: String? = null
-    private var popupExportRequested = false
 
     private val prefs by lazy {
         getSharedPreferences("DaeriCollector", MODE_PRIVATE)
@@ -42,7 +39,6 @@ class CollectorActivity : Activity() {
         private const val COLLECT_ENABLED = "collectEnabled"
         private const val CYCLE_PAUSED = "cyclePaused"
         private const val CSV_REQUEST_CODE = 1001
-        private const val POPUP_CSV_REQUEST_CODE = 1002
     }
 
     // 데이터 조회 및 저장용 날짜 형식
@@ -449,104 +445,6 @@ class CollectorActivity : Activity() {
                 .show()
         }
 
-        // 수집 진단 로그: 화면 맨 아래, 기본 접힘
-        val logCard = createCard().apply {
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFFF7F9FC.toInt())
-                setStroke(dp(1), 0xFFB8C9E0.toInt())
-                cornerRadius = dp(10).toFloat()
-            }
-            elevation = 0f
-        }
-        val logContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        val logHeader = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val logTitle = createText("상단 팝업 진단 로그  ▾", 12f, colorSubText, true).apply {
-            setPadding(0, dp(4), 0, dp(4))
-            isClickable = true
-            setOnClickListener {
-                logsExpanded = !logsExpanded
-                logContent.visibility = if (logsExpanded) View.VISIBLE else View.GONE
-                text = if (logsExpanded) "상단 팝업 진단 로그  ▴" else "상단 팝업 진단 로그  ▾"
-            }
-        }
-        logHeader.addView(
-            logTitle,
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-
-        val refreshLogsButton = Button(this).apply {
-            text = "새로고침"
-            textSize = 10f
-            minHeight = dp(32)
-            minimumHeight = dp(32)
-            setPadding(dp(5), 0, dp(5), 0)
-        }
-        logHeader.addView(refreshLogsButton)
-        refreshLogsButton.setOnClickListener { refreshLogs() }
-
-        val clearLogsButton = Button(this).apply {
-            text = "로그 비우기"
-            textSize = 10f
-            minHeight = dp(32)
-            minimumHeight = dp(32)
-            setPadding(dp(5), 0, dp(5), 0)
-        }
-        logHeader.addView(clearLogsButton)
-        clearLogsButton.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("상단 팝업 진단 로그 비우기")
-                .setMessage("상단 팝업 진단 로그만 삭제할까요? 콜 데이터와 다른 진단 로그는 유지됩니다.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("비우기") { _, _ ->
-                    database.clearPopupLogs()
-                    refreshLogs()
-                }
-                .show()
-        }
-
-        val exportPopupLogsButton = Button(this).apply {
-            text = "CSV 내보내기"
-            textSize = 10f
-            minHeight = dp(32)
-            minimumHeight = dp(32)
-            setPadding(dp(5), 0, dp(5), 0)
-        }
-        logHeader.addView(exportPopupLogsButton)
-        exportPopupLogsButton.setOnClickListener { exportPopupLogs() }
-        logCard.addView(logHeader)
-
-        val logDescription = createText(
-            "자동수락과 콜수집 양쪽에서 기록한 상단 팝업 진단 로그입니다.",
-            11f,
-            colorSubText
-        )
-        logDescription.setPadding(0, dp(5), 0, dp(10))
-        logContent.addView(logDescription)
-
-        logListContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        logContent.addView(logListContainer)
-        logCard.addView(logContent)
-
-        content.addView(
-            logCard,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(10)
-                bottomMargin = dp(18)
-            }
-        )
-
         scrollView.addView(content)
 
         root.addView(
@@ -561,7 +459,6 @@ class CollectorActivity : Activity() {
         setContentView(root)
 
         refreshList()
-        refreshLogs()
         updateStatus()
     }
 
@@ -571,7 +468,6 @@ class CollectorActivity : Activity() {
         if (::database.isInitialized) {
             updateStatus()
             refreshList()
-            refreshLogs()
         }
     }
 
@@ -647,40 +543,6 @@ class CollectorActivity : Activity() {
 
         refreshDateSections()
         refreshLogs()
-    }
-
-    private fun refreshLogs() {
-        if (!::logListContainer.isInitialized) return
-        logListContainer.removeAllViews()
-
-        val logs = database.getRecentPopupLogs(100)
-        if (logs.isEmpty()) {
-            val empty = createText(
-                "아직 팝업 진단 기록이 없습니다. 상단 팝업이 감지되면 여기에 기록됩니다.",
-                12f,
-                colorSubText
-            )
-            empty.setPadding(0, dp(8), 0, dp(8))
-            logListContainer.addView(empty)
-            return
-        }
-
-        val logTimeFormat = SimpleDateFormat("MM-dd HH:mm:ss", Locale.KOREA)
-        for (entry in logs) {
-            val color = when (entry.level) {
-                "ERROR" -> Color.rgb(190, 55, 55)
-                "WARN" -> Color.rgb(180, 120, 35)
-                else -> colorText
-            }
-            val line = createText(
-                "[${logTimeFormat.format(Date(entry.logTime))}] [${entry.stage}] ${entry.message}",
-                11f,
-                color
-            )
-            line.setPadding(0, dp(5), 0, dp(5))
-            logListContainer.addView(line)
-            addDivider(logListContainer)
-        }
     }
 
     private fun refreshDateSections() {
@@ -932,53 +794,6 @@ class CollectorActivity : Activity() {
         }
     }
 
-    private fun exportPopupLogs() {
-        val logs = database.getRecentPopupLogs(500)
-        if (logs.isEmpty()) {
-            Toast.makeText(this, "내보낼 팝업 진단 로그가 없습니다.", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        popupExportRequested = true
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/csv"
-            putExtra(Intent.EXTRA_TITLE, "상단_팝업_진단로그.csv")
-        }
-        startActivityForResult(intent, POPUP_CSV_REQUEST_CODE)
-    }
-
-    private fun exportPopupLogsToCsv(uri: Uri) {
-        try {
-            val logs = database.getRecentPopupLogs(500)
-            fun csv(value: String): String =
-                "\"" + value.replace("\"", "\"\"") + "\""
-
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
-            val preciseTimeFormat = SimpleDateFormat("HH:mm:ss.SSS", Locale.KOREA)
-            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
-                writer.write("\uFEFF")
-                writer.write(listOf("날짜", "시간", "수준", "단계", "원본 진단 내용").joinToString(",") { csv(it) })
-                writer.write("\r\n")
-                logs.asReversed().forEach { log ->
-                    val date = Date(log.logTime)
-                    val row = listOf(
-                        dateFormat.format(date),
-                        preciseTimeFormat.format(date),
-                        log.level,
-                        log.stage,
-                        log.message
-                    )
-                    writer.write(row.joinToString(",") { csv(it) })
-                    writer.write("\r\n")
-                }
-            } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
-            Toast.makeText(this, "상단 팝업 진단 로그 ${logs.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "팝업 진단 로그 CSV 저장 실패: ${e.message}", Toast.LENGTH_LONG).show()
-        }
-    }
-
     private fun exportCsv(date: String) {
         val calls = database.getCallsForDate(date)
 
@@ -1008,15 +823,6 @@ class CollectorActivity : Activity() {
         data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == POPUP_CSV_REQUEST_CODE) {
-            popupExportRequested = false
-            if (resultCode == RESULT_OK) {
-                val uri = data?.data
-                if (uri != null) exportPopupLogsToCsv(uri)
-            }
-            return
-        }
 
         if (requestCode == CSV_REQUEST_CODE && resultCode == RESULT_OK) {
             val uri: Uri = data?.data ?: return
