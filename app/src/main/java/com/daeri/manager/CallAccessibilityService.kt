@@ -48,6 +48,9 @@ class CallAccessibilityService : AccessibilityService() {
 
     private data class TextItem(val text: String, val bounds: Rect)
 
+    // 자동수락에서 감지한 상단 팝업도 콜수집기와 같은 DB에 기록한다.
+    private val popupDiagnosticsDatabase by lazy { CollectorDatabase(this) }
+
     private data class AutomationCandidate(
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
@@ -171,6 +174,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     // 상단 근거리 팝업은 일반 목록과 별도로 감지한다.
     private var lastPopupFingerprint = ""
+    private var lastPopupRawSignature = ""
     private var lastPopupActionFingerprint = ""
     // 팝업별 분석시간/실패시간은 같은 팝업에서 반복 기록하지 않도록 추적한다.
     private var lastPopupTimingFingerprint = ""
@@ -414,8 +418,28 @@ class CallAccessibilityService : AccessibilityService() {
                 event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED)
         ) return
 
-        val root = rootInActiveWindow ?: return
-
+        // 통합 진단 로그 수집이 켜진 경우에만 큰 접근성 트리 원본을 저장한다.
+        val diagnosticRoot = rootInActiveWindow
+        if (getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        ) {
+            try {
+                val diagnostic = PopupAccessibilityDiagnostics.capture(
+                    this, event, diagnosticRoot, "상시-상단팝업원본"
+                )
+                if (!diagnostic.isNullOrBlank()) {
+                    popupDiagnosticsDatabase.addCollectorLog("INFO", "팝업진단", diagnostic)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG_RESULT, "상시 상단 팝업 원본 진단 실패: ${e.message}", e)
+                try {
+                    popupDiagnosticsDatabase.addCollectorLog(
+                        "ERROR", "팝업진단", "수집경로=상시-상단팝업원본; 진단검사=확인실패; 원인=${e.javaClass.simpleName}: ${e.message}"
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+        val root = diagnosticRoot ?: return
 
         updateCurrentOrigin(root)
 
@@ -1509,7 +1533,26 @@ class CallAccessibilityService : AccessibilityService() {
     ): Boolean {
         val popupNode = findTopPopupNode(root) ?: run {
             val candidate = findTopPopupCandidateNode(root)
-            if (candidate != null) {{        val info = analyzeTopPopup(popupNode)
+            if (candidate != null) {
+                captureTopPopupDiagnostics(candidate, null, "운행 표식으로 상단 팝업 감지; 상세 분석 노드 확정 대기")
+                // '약 ○○분 운행'이 보이는 동안은 하단 콜카드 처리를 절대 허용하지 않는다.
+                return true
+            }
+            if (hasTopPopupDurationMarker(root)) {
+                captureTopPopupDiagnostics(root, null, "운행 표식 감지; 팝업 정보 영역 확정 대기")
+                // 팝업 표식은 확인됐지만 분석용 노드를 못 찾은 경우도 fail-closed.
+                return true
+            }
+            lastPopupFingerprint = ""
+            lastPopupRawSignature = ""
+            lastPopupActionFingerprint = ""
+            lastPopupTimingFingerprint = ""
+            lastPopupFailureTimingSignature = ""
+            popupActionInProgress = false
+            return false
+        }
+        val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
+        val info = analyzeTopPopup(popupNode)
         if (info == null) {
             val analysisFailedAt = SystemClock.elapsedRealtime()
             val failedElapsedMs = (analysisFailedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
@@ -1526,7 +1569,13 @@ class CallAccessibilityService : AccessibilityService() {
                     "POPUP_PARSE_TIMING", detail = failureTiming +
                         "; 원인=필수 콜 정보 추출/판정 실패"
                 )
-            }{
+            }
+            captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
+            return true
+        }
+        // 상단 팝업 목적지가 한 글자 이하라면 정상 인식으로 간주하지 않는다.
+        // 잘못 추출한 목적지를 근거로 자동수락/닫기 동작이 실행되는 것을 차단한다.
+        if (info.destination.trim().length < 2) {
             val rejectedElapsedMs =
                 (SystemClock.elapsedRealtime() - popupDetectedAtElapsedMs).coerceAtLeast(0L)
             val rejectedTiming =
@@ -1535,7 +1584,11 @@ class CallAccessibilityService : AccessibilityService() {
             appendAutomationReport(
                 "POPUP_PARSE_TIMING", info.origin, info.destination, info.fare,
                 "목적지 추출값 비정상", rejectedTiming, "POPUP_INVALID_DESTINATION"
-            ): [${info.destination}] - 자동 동작 보류"
+            )
+            captureTopPopupDiagnostics(
+                popupNode,
+                null,
+                "목적지 추출값 비정상(1글자 이하): [${info.destination}] - 자동 동작 보류"
             )
             appendAutomationReport(
                 "POPUP_PARSE_REJECTED",
@@ -1547,7 +1600,10 @@ class CallAccessibilityService : AccessibilityService() {
                 "POPUP_INVALID_DESTINATION"
             )
             return true
-        }        rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
+        }
+        captureTopPopupDiagnostics(popupNode, info, "팝업 정보 분석 성공")
+        val fingerprint = createFingerprint(info)
+        rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
         rememberCallDecisionCompleted(fingerprint)
         if (fingerprint != lastPopupTimingFingerprint) {
             lastPopupTimingFingerprint = fingerprint
@@ -1720,6 +1776,104 @@ class CallAccessibilityService : AccessibilityService() {
         walk(root)
         return best
     }
+
+    private fun captureTopPopupDiagnostics(
+        popupNode: AccessibilityNodeInfo,
+        info: CallInfo?,
+        parseMessage: String
+    ) {
+        if (!getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+                .getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+        ) return
+
+        val popupBounds = Rect()
+        popupNode.getBoundsInScreen(popupBounds)
+        val tree = StringBuilder()
+        var nodeCount = 0
+        fun walk(node: AccessibilityNodeInfo, depth: Int) {
+            if (nodeCount >= 100 || tree.length >= 9000) return
+            nodeCount++
+            val bounds = Rect()
+            node.getBoundsInScreen(bounds)
+            val text = node.text?.toString().orEmpty().replace('\n', ' ').take(180)
+            val desc = node.contentDescription?.toString().orEmpty().replace('\n', ' ').take(180)
+            tree.append(
+                "NODE#" + nodeCount + " depth=" + depth +
+                    " class=" + node.className +
+                    " id=" + node.viewIdResourceName.orEmpty() +
+                    " text=[" + text + "] desc=[" + desc + "] bounds=" + bounds +
+                    " clickable=" + node.isClickable + " enabled=" + node.isEnabled +
+                    " actions=" + node.actionList + "\n"
+            )
+            for (i in 0 until node.childCount) {
+                if (nodeCount >= 100 || tree.length >= 9000) break
+                val child = node.getChild(i) ?: continue
+                walk(child, depth + 1)
+            }
+        }
+        walk(popupNode, 0)
+
+        val signature = (tree.toString() + "|" + popupBounds).hashCode().toString()
+        if (signature == lastPopupRawSignature) return
+        lastPopupRawSignature = signature
+
+        val rawItems = mutableListOf<TextItem>()
+        collectTextItems(popupNode, rawItems)
+        val rawText = rawItems.joinToString(" | ") { it.text }.take(2500)
+        val fingerprint = if (info != null) createFingerprint(info) else "POPUP_RAW_" + signature
+        val origin = info?.origin.orEmpty()
+        val destination = info?.destination.orEmpty()
+        val fare = info?.fare
+
+        val popupDiagnosticMessage =
+            "수집경로=자동수락; 팝업 후보=감지; parse=" + parseMessage +
+                "; popupBounds=" + popupBounds +
+                "; nodeCount=" + nodeCount +
+                "; 텍스트노드수=" + rawItems.size +
+                "; 출발지=" + origin.ifBlank { "인식 안 됨" } +
+                "; 도착지=" + destination.ifBlank { "인식 안 됨" } +
+                "; 금액=" + (fare?.toString() ?: "인식 안 됨") +
+                "; 원본텍스트=[" + rawText +
+                "]; ACCESSIBILITY_TREE=[" + tree.toString().take(9000) + "]"
+
+        // 콜수집기와 자동수락 화면이 동일한 팝업 로그 목록을 보도록 공용 DB에 저장.
+        try {
+            // 공통 접근성 트리 진단과 구분해 파서 결과는 별도 단계로 보존한다.
+            popupDiagnosticsDatabase.addCollectorLog(
+                if (info == null) "WARN" else "INFO",
+                "팝업파싱",
+                popupDiagnosticMessage
+            )
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "공용 팝업 진단 로그 저장 실패: ${e.message}", e)
+        }
+
+        appendAutomationReport(
+            "POPUP_RAW_CAPTURE", origin, destination, fare,
+            info?.decision ?: "팝업 후보 - 판정 불가",
+            popupDiagnosticMessage,
+            fingerprint
+        )
+        appendAutomationReport(
+            if (info == null) "POPUP_PARSE_FAILED" else "POPUP_PARSE_SUCCEEDED",
+            origin, destination, fare,
+            info?.decision ?: "정보 인식 실패 - 자동 동작 보류",
+            "팝업 파싱 결과: " + parseMessage +
+                "; 텍스트노드수=" + rawItems.size +
+                "; 출발지=" + origin.ifBlank { "인식 안 됨" } +
+                "; 도착지=" + destination.ifBlank { "인식 안 됨" } +
+                "; 금액=" + (fare?.toString() ?: "인식 안 됨"),
+            fingerprint
+        )
+        if (info != null) {
+            appendAutomationReport(
+                "POPUP_DECISION_DETAIL", origin, destination, fare, info.decision,
+                "팝업 판정 완료. 최종 판정=" + info.decision + "; 원본 텍스트=[" + rawText + "]",
+                fingerprint
+            )
+        }
+    }
+
     // 상단 팝업의 유일한 화면 식별 표식: '약 ○○분 운행'.
     // 하단 콜카드에는 '운행'이 붙지 않으므로 다른 제목/열 이름은 식별 조건으로 사용하지 않는다.
     private fun hasTopPopupDurationMarker(node: AccessibilityNodeInfo): Boolean {
