@@ -1416,6 +1416,15 @@ class CallAccessibilityService : AccessibilityService() {
         // 상단 팝업 목적지가 한 글자 이하라면 정상 인식으로 간주하지 않는다.
         // 잘못 추출한 목적지를 근거로 자동수락/닫기 동작이 실행되는 것을 차단한다.
         if (info.destination.trim().length < 2) {
+            val rejectedElapsedMs =
+                (SystemClock.elapsedRealtime() - popupDetectedAtElapsedMs).coerceAtLeast(0L)
+            val rejectedTiming =
+                "팝업 감지→정보 추출 후 목적지 검증 실패 ${rejectedElapsedMs}ms"
+            Log.i(TAG_ACTION, "[팝업 처리시간] $rejectedTiming")
+            appendAutomationReport(
+                "POPUP_PARSE_TIMING", info.origin, info.destination, info.fare,
+                "목적지 추출값 비정상", rejectedTiming, "POPUP_INVALID_DESTINATION"
+            )
             captureTopPopupDiagnostics(
                 popupNode,
                 null,
