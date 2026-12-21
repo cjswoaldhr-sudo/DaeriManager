@@ -2532,12 +2532,12 @@ class MainActivity : AppCompatActivity() {
             val reportDateTime = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.KOREA)
                 .format(java.util.Date(item.optLong("time")))
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
-            addReportText(fare, 0xFF202A38.toInt(), 16f, true, 5)
+            addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
             if (origin.isNotBlank()) {
                 addReportText("▶ 출발지  $origin", 0xFF65A844.toInt(), 13f, true, 8)
             }
             if (destination.isNotBlank()) {
-                addReportText("▶ 도착지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
+                addReportText("▶ 목적지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
             }
 
             val decisionColor = when {
