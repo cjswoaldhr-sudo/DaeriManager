@@ -3243,7 +3243,8 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             val key = if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
-                "CALL_DECISION|${normalizedReportValue(origin)}|${normalizedReportValue(destination)}|${fare ?: -1}"
+                val distanceKey = fingerprint.substringAfterLast("|")
+                "CALL_DECISION|${normalizedReportValue(origin)}|${normalizedReportValue(destination)}|${fare ?: -1}|${distanceKey}"
             } else {
                 listOf(
                     stage, fingerprint, origin, destination, fare?.toString() ?: "",
