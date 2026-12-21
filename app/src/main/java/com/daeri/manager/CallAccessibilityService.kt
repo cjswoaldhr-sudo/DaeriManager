@@ -3579,12 +3579,17 @@ class CallAccessibilityService : AccessibilityService() {
         val matchedRule = selectedRule.rule
         val ruleConflict = selectedRule.conflict
 
-        // 공란 목적지 규칙은 특정 목적지 규칙과 별개로 추가 금액 조건으로 검사한다.
-        // 출발지 전용 공란 규칙이 있으면 그것을 우선하고, 없으면 출발지 공통 공란 규칙을 사용한다.
-        val blankRuleForAmount = originSpecificRules.firstOrNull {
-            it.destination.isBlank()
-        } ?: defaultRules.firstOrNull {
-            it.destination.isBlank()
+        // 특정 목적지 규칙이 선택된 경우 공란 목적지 규칙으로 그 최소금액을 우회할 수 없다.
+        // 예: 기본그룹 '도고 4만원'이 선택됐다면 개별그룹 공란 2만원은 추가 통과 조건이 아니다.
+        // 특정 목적지 규칙이 선택되지 않은 경우에만 공란 규칙을 기본 안전망으로 적용한다.
+        val blankRuleForAmount = if (matchedRule != null && matchedRule.destination.isNotBlank()) {
+            null
+        } else {
+            originSpecificRules.firstOrNull {
+                it.destination.isBlank()
+            } ?: defaultRules.firstOrNull {
+                it.destination.isBlank()
+            }
         }
 
         // 목적지 입력란에 저장된 금액을 그대로 실제 최소 수락 금액으로 사용한다.
