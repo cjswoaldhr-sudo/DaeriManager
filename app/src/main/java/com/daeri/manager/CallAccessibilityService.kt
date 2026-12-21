@@ -2862,10 +2862,10 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleNextTick() {
-        // 즉시처리 모드는 빠른 콜 선점을 위해 300ms로 고정한다.
+        // 즉시처리 모드는 빠른 콜 선점을 위해 150ms로 고정한다.
         // 상세확인 모드는 사용자가 설정한 탐색 간격을 그대로 사용한다.
         val delayMs = if (isInstantStrategy()) {
-            300L
+            150L
         } else {
             val intervalSeconds = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
                 .getString("intervalSeconds", "0.5")
