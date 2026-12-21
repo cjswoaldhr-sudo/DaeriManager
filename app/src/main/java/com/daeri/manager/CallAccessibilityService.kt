@@ -1339,7 +1339,7 @@ class CallAccessibilityService : AccessibilityService() {
 
                 val bothAddressesFound =
                     pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()
-                if (bothAddressesFound || pendingDetailAddressAttempts >= 5) {
+                if (bothAddressesFound || pendingDetailAddressAttempts >= 2) {
                     if (pendingDetailOrigin.isNotBlank() || pendingDetailDestination.isNotBlank()) {
                         appendAutomationReport(
                             stage = "DETAIL_ADDRESSES_CAPTURED",
@@ -1354,7 +1354,7 @@ class CallAccessibilityService : AccessibilityService() {
                         )
                         Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$pendingDetailOrigin, 상세목적지=$pendingDetailDestination")
                     } else {
-                        Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 5회 확인했지만 추출하지 못함")
+                        Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 2회 확인했지만 추출하지 못함")
                     }
                     pendingDetailAddressCaptured = true
                 }
