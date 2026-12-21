@@ -3223,7 +3223,7 @@ class CallAccessibilityService : AccessibilityService() {
                     if (saved.optString("stage") != "CALL_DECISION") return@any false
                     val age = now - saved.optLong("time", 0L)
                     if (age < 0L || age >= reportRepeatWindowMs) return@any false
-                    if (normalized(saved.optString("origin")) != normalized(origin)) return@any false
+                    // origin은 콜 픽업 주소가 아니라 화면의 '내 위치'라 이동 중 바뀔 수 있다.
                     if (normalized(saved.optString("destination")) != normalized(destination)) return@any false
                     if (saved.optInt("fare", -1) != (fare ?: -1)) return@any false
 
