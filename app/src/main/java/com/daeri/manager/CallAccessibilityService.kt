@@ -111,7 +111,9 @@ class CallAccessibilityService : AccessibilityService() {
         val pageIndex: Int,
         var fare: Int,
         val isWaypoint: Boolean,
-        val isAffiliate: Boolean
+        val isAffiliate: Boolean,
+        val destination: String,
+        val isPopup: Boolean = false
     )
 
     private enum class ScanPhase {
@@ -1432,6 +1434,14 @@ class CallAccessibilityService : AccessibilityService() {
         findCallCards(root, cards)
 
         val instantMode = isInstantStrategy()
+
+        // 상세확인 전략은 기존 판정 결과를 누적하며 화면을 순차 탐색한다.
+        // 즉시처리 전략은 아래의 기존 단일 화면 처리 흐름을 그대로 사용한다.
+        if (!instantMode) {
+            scanForwardPage(root, cards)
+            return
+        }
+
         val candidates = mutableListOf<AutomationCandidate>()
 
         cards.forEach { card ->
@@ -2358,17 +2368,26 @@ class CallAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         cards: List<AccessibilityNodeInfo>
     ) {
-        if (!automationEnabled || scanPhase != ScanPhase.FORWARD) return
+        if (!automationEnabled || scanPhase == ScanPhase.RETURN) return
+        if (scanPhase == null) {
+            resetScanState("상세확인 새 탐색")
+            scanPhase = ScanPhase.FORWARD
+        }
 
         val viewportSignature = buildViewportSignature(cards)
 
         if (scanLastViewportSignature.isBlank()) {
             scanLastViewportSignature = viewportSignature
             scanSameViewportCount = 0
+            Log.d(TAG_ACTION, "상세확인 첫 화면 검사 시작")
+            inspectVisibleCards(root, cards)
 
-            Log.d(TAG_ACTION, "첫 화면 검사 시작")
-            inspectVisibleCards(cards)
-            swipeCallList(forward = true)
+            // 한 화면의 모든 카드를 검사한 뒤에만 후보 목표 개수를 확인한다.
+            if (scanCandidates.size >= 3) {
+                finishForwardScan()
+            } else {
+                swipeCallList(forward = true)
+            }
             return
         }
 
@@ -2380,14 +2399,18 @@ class CallAccessibilityService : AccessibilityService() {
 
             Log.d(
                 TAG_ACTION,
-                "다음 화면 감지: ${scanPageIndex + 1}번째 화면, " +
-                        "화면 콜 ${cards.size}개"
+                "상세확인 다음 화면 감지: ${scanPageIndex + 1}번째 화면, 화면 콜 ${cards.size}개"
             )
+            inspectVisibleCards(root, cards)
 
-            inspectVisibleCards(cards)
+            if (scanCandidates.size >= 3) {
+                Log.d(TAG_ACTION, "상세확인 목표 후보 3개 확보: 현재 화면 전체 검사 완료")
+                finishForwardScan()
+                return
+            }
 
             if (scanPageIndex >= SCAN_MAX_PAGES - 1) {
-                Log.w(TAG_ACTION, "최대 탐색 화면 수 도달")
+                Log.w(TAG_ACTION, "상세확인 최대 탐색 화면 수 도달")
                 finishForwardScan()
                 return
             }
@@ -2397,52 +2420,46 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         scanSameViewportCount++
-
         Log.d(
             TAG_ACTION,
-            "화면 변화 대기: ${scanSameViewportCount}/$SCAN_END_STABLE_COUNT"
+            "상세확인 화면 변화 대기: ${scanSameViewportCount}/$SCAN_END_STABLE_COUNT"
         )
 
         if (scanSameViewportCount < SCAN_END_STABLE_COUNT) {
             swipeCallList(forward = true)
         } else {
-            Log.d(TAG_ACTION, "목록 끝 도달 확인")
+            Log.d(TAG_ACTION, "상세확인 목록 끝 도달 확인")
             finishForwardScan()
         }
     }
 
-    private fun inspectVisibleCards(cards: List<AccessibilityNodeInfo>) {
+    private fun inspectVisibleCards(
+        root: AccessibilityNodeInfo,
+        cards: List<AccessibilityNodeInfo>
+    ) {
         var affiliateCount = 0
         var normalCount = 0
         var eligibleCount = 0
 
+        // 현재 화면에 보이는 하단 콜을 빠짐없이 판정한다.
         cards.forEachIndexed { index, card ->
             val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
 
-            if (info.isAffiliate) {
-                affiliateCount++
-            } else {
-                normalCount++
-            }
-
-            if (!info.decision.startsWith("수락 후보")) {
-                return@forEachIndexed
-            }
-
+            if (info.isAffiliate) affiliateCount++ else normalCount++
+            if (!info.decision.startsWith("수락 후보")) return@forEachIndexed
             val fare = info.fare ?: return@forEachIndexed
 
             eligibleCount++
-
             val existing = scanCandidates[fingerprint]
-
             if (existing == null) {
                 scanCandidates[fingerprint] = ScanCandidate(
                     fingerprint = fingerprint,
                     pageIndex = scanPageIndex,
                     fare = fare,
                     isWaypoint = info.hasWaypoint,
-                    isAffiliate = info.isAffiliate
+                    isAffiliate = info.isAffiliate,
+                    destination = info.destination
                 )
             } else if (fare > existing.fare) {
                 existing.fare = fare
@@ -2450,17 +2467,50 @@ class CallAccessibilityService : AccessibilityService() {
 
             Log.d(
                 TAG_ACTION,
-                "탐색 후보 ${index + 1}: ${info.origin} → ${info.destination}, " +
-                        "${fare}원, 경유=${info.hasWaypoint}, " +
-                        "추천가=${info.isRecommendedFare}"
+                "상세확인 후보 ${index + 1}: ${info.origin} → ${info.destination}, " +
+                    "${fare}원, 경유=${info.hasWaypoint}, 추천가=${info.isRecommendedFare}"
             )
+        }
+
+        // 상단 팝업도 매 화면 검사 시 기존 판정 결과로 후보에 포함한다.
+        // 제외 팝업은 inspectTopPopup()에서 먼저 닫기 처리되고, 그동안 하단 탐색은 보류된다.
+        val popupNode = findTopPopupNode(root)
+        if (popupNode != null) {
+            val popupBounds = Rect()
+            val rootBounds = Rect()
+            popupNode.getBoundsInScreen(popupBounds)
+            root.getBoundsInScreen(rootBounds)
+            val isTopPopup = !popupBounds.isEmpty &&
+                popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
+            if (isTopPopup) {
+                val popupInfo = analyzeTopPopup(popupNode)
+                if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
+                    val popupFare = popupInfo.fare
+                    val popupFingerprint = createFingerprint(popupInfo)
+                    if (popupFare != null) {
+                        val existing = scanCandidates[popupFingerprint]
+                        if (existing == null) {
+                            scanCandidates[popupFingerprint] = ScanCandidate(
+                                fingerprint = popupFingerprint,
+                                pageIndex = scanPageIndex,
+                                fare = popupFare,
+                                isWaypoint = popupInfo.hasWaypoint,
+                                isAffiliate = popupInfo.isAffiliate,
+                                destination = popupInfo.destination,
+                                isPopup = true
+                            )
+                        } else {
+                            existing.fare = maxOf(existing.fare, popupFare)
+                        }
+                    }
+                }
+            }
         }
 
         Log.d(
             TAG_ACTION,
-            "화면 검사 완료: 전체=${cards.size}, " +
-                    "제휴=${affiliateCount}, 일반=${normalCount}, " +
-                    "조건충족=${eligibleCount}, 누적후보=${scanCandidates.size}"
+            "상세확인 화면 검사 완료: 전체=${cards.size}, 제휴=${affiliateCount}, " +
+                "일반=${normalCount}, 조건충족=${eligibleCount}, 누적후보=${scanCandidates.size}"
         )
     }
 
@@ -2471,13 +2521,12 @@ class CallAccessibilityService : AccessibilityService() {
 
         return cards.mapNotNull { card ->
             val info = analyzeLowerCallCard(card) ?: return@mapNotNull null
-
             createFingerprint(info) + "#" + (info.fare?.toString() ?: "")
         }.joinToString("||").ifBlank { "EMPTY" }
     }
 
     // --------------------------------------------------
-    // 전체 탐색 종료 및 최고 금액 선정
+    // 상세확인 탐색 종료 및 기존 우선순위로 최종 선정
     // --------------------------------------------------
 
     private fun finishForwardScan() {
@@ -2488,24 +2537,23 @@ class CallAccessibilityService : AccessibilityService() {
 
         val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             .getBoolean(PREF_WAYPOINT_PRIORITY, true)
-        val hasWaypointCandidate = waypointPriorityEnabled && scanCandidates.values.any { it.isWaypoint && !it.isAffiliate }
-        val best = scanCandidates.values
-            .maxWithOrNull(
-                if (hasWaypointCandidate) {
-                    compareBy<ScanCandidate> { if (it.isWaypoint && !it.isAffiliate) 1 else 0 }
-                        .thenBy { it.fare }
-                } else {
-                    compareBy<ScanCandidate> { it.fare }
-                        .thenBy { if (it.isWaypoint) 1 else 0 }
-                }
-            )
+        val hasWaypointCandidate = waypointPriorityEnabled &&
+            scanCandidates.values.any { it.isWaypoint && !it.isAffiliate }
+
+        val best = scanCandidates.values.maxWithOrNull(
+            compareBy<ScanCandidate> {
+                if (hasWaypointCandidate && it.isWaypoint && !it.isAffiliate) 1 else 0
+            }.thenBy {
+                getDestinationPriority(it.destination)
+            }.thenBy {
+                it.fare
+            }
+        )
 
         if (best == null) {
-            Log.d(TAG_ACTION, "조건에 맞는 콜 없음. 새로고침 5회부터 다시 시작합니다.")
-
-            resetScanState("조건 충족 콜 없음")
+            Log.d(TAG_ACTION, "상세확인 탐색 결과 수락 후보 없음")
+            resetScanState("상세확인 후보 없음")
             refreshCount = 0
-
             scheduleNextTick()
             return
         }
@@ -2513,23 +2561,24 @@ class CallAccessibilityService : AccessibilityService() {
         scanBestCandidate = best
         scanPhase = ScanPhase.RETURN
 
-        scanReturnRemaining = (scanPageIndex - best.pageIndex)
-            .coerceAtLeast(0)
-
-        Log.d(TAG_ACTION, "========== 전체 탐색 결과 ==========")
         Log.d(
             TAG_ACTION,
-            "최고 금액 콜: ${best.fare}원, " +
-                    "탐색 화면=${scanPageIndex + 1}, " +
-                    "대상 화면=${best.pageIndex + 1}, " +
-                    "되돌아갈 횟수=$scanReturnRemaining"
+            "상세확인 탐색 종료: 후보=${scanCandidates.size}, 선택=${best.fingerprint}, " +
+                "금액=${best.fare}원, 목적지우선순위=${getDestinationPriority(best.destination)}, " +
+                "탐색화면=${scanPageIndex + 1}, 대상화면=${best.pageIndex + 1}, 팝업=${best.isPopup}"
         )
-        Log.d(TAG_ACTION, "전체 후보 수=${scanCandidates.size}")
 
-        if (scanReturnRemaining == 0) {
+        // 상단 팝업은 화면 상단에 계속 표시되므로 목록 복귀 스크롤 없이 바로 재확인한다.
+        if (best.isPopup || scanReturnRemaining == 0) {
+            scanReturnRemaining = 0
             verifyAndClickBestCandidate()
         } else {
-            swipeCallList(forward = false)
+            scanReturnRemaining = (scanPageIndex - best.pageIndex).coerceAtLeast(0)
+            if (scanReturnRemaining == 0) {
+                verifyAndClickBestCandidate()
+            } else {
+                swipeCallList(forward = false)
+            }
         }
     }
 
@@ -2581,6 +2630,47 @@ class CallAccessibilityService : AccessibilityService() {
             refreshCount = 0
             resetScanState("최종 확인 중 화면 변경")
             scheduleNextTick()
+            return
+        }
+
+        if (candidate.isPopup) {
+            val popupNode = findTopPopupNode(root)
+            val popupInfo = popupNode?.let { analyzeTopPopup(it) }
+            if (popupNode == null || popupInfo == null ||
+                createFingerprint(popupInfo) != candidate.fingerprint ||
+                !popupInfo.decision.startsWith("수락 후보") ||
+                popupInfo.fare != candidate.fare
+            ) {
+                resetScanState("상단 팝업 최종 재確認 실패")
+                scheduleNextTick()
+                return
+            }
+
+            val clicked = clickNodeOrClickableAncestor(popupNode, root)
+            if (clicked) {
+                pendingAutoAccept = true
+                pendingSince = System.currentTimeMillis()
+                pendingDetailAddressCaptured = false
+                pendingDetailAddressAttempts = 0
+                pendingDetailOrigin = ""
+                pendingDetailDestination = ""
+                pendingActualOrigin = currentOrigin
+                pendingCallOrigin = popupInfo.origin
+                pendingCallDestination = popupInfo.destination
+                pendingCallFare = popupInfo.fare
+                pendingCallFingerprint = createFingerprint(popupInfo)
+                appendAutomationReport(
+                    "POPUP_ACCEPT_CLICKED", popupInfo.origin, popupInfo.destination,
+                    popupInfo.fare, popupInfo.decision,
+                    "상세확인 탐색 최종 후보로 상단 팝업 선택 클릭 성공",
+                    candidate.fingerprint
+                )
+                resetScanState("상단 팝업 후보 선택 완료")
+                scheduleNextTick()
+            } else {
+                resetScanState("상단 팝업 후보 클릭 실패")
+                scheduleNextTick()
+            }
             return
         }
 
