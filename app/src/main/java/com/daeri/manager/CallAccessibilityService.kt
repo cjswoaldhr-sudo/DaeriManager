@@ -173,6 +173,9 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastPopupFingerprint = ""
     private var lastPopupRawSignature = ""
     private var lastPopupActionFingerprint = ""
+    // 팝업별 분석시간/실패시간은 같은 팝업에서 반복 기록하지 않도록 추적한다.
+    private var lastPopupTimingFingerprint = ""
+    private var lastPopupFailureTimingSignature = ""
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
@@ -1383,12 +1386,30 @@ class CallAccessibilityService : AccessibilityService() {
             lastPopupFingerprint = ""
             lastPopupRawSignature = ""
             lastPopupActionFingerprint = ""
+            lastPopupTimingFingerprint = ""
+            lastPopupFailureTimingSignature = ""
             popupActionInProgress = false
             return false
         }
         val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
         val info = analyzeCall(popupNode, allowEmbeddedPopupValues = true)
         if (info == null) {
+            val analysisFailedAt = SystemClock.elapsedRealtime()
+            val failedElapsedMs = (analysisFailedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
+            val failedItems = mutableListOf<TextItem>()
+            collectTextItems(popupNode, failedItems)
+            val failureSignature = failedItems.joinToString("|") { it.text } +
+                "|" + popupNode.childCount
+            val failureKey = failureSignature.hashCode().toString()
+            if (failureKey != lastPopupFailureTimingSignature) {
+                lastPopupFailureTimingSignature = failureKey
+                val failureTiming = "팝업 감지→정보 분석 실패까지 ${failedElapsedMs}ms"
+                Log.i(TAG_ACTION, "[팝업 처리시간] $failureTiming")
+                appendAutomationReport(
+                    "POPUP_PARSE_TIMING", detail = failureTiming +
+                        "; 원인=필수 콜 정보 추출/판정 실패"
+                )
+            }
             captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
             return true
         }
@@ -1415,6 +1436,20 @@ class CallAccessibilityService : AccessibilityService() {
         val fingerprint = createFingerprint(info)
         rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
         rememberCallDecisionCompleted(fingerprint)
+        if (fingerprint != lastPopupTimingFingerprint) {
+            lastPopupTimingFingerprint = fingerprint
+            lastPopupFailureTimingSignature = ""
+            val analysisCompletedAt = SystemClock.elapsedRealtime()
+            val analysisElapsedMs =
+                (analysisCompletedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
+            val analysisTiming =
+                "팝업 감지→출발지/도착지/금액/거리 추출 및 판정 완료 ${analysisElapsedMs}ms"
+            Log.i(TAG_ACTION, "[팝업 처리시간] $analysisTiming")
+            appendAutomationReport(
+                "CALL_TIMING", info.origin, info.destination, info.fare,
+                info.decision, analysisTiming, fingerprint
+            )
+        }
         val bounds = Rect()
         popupNode.getBoundsInScreen(bounds)
         val rootBounds = Rect()
@@ -1470,11 +1505,28 @@ class CallAccessibilityService : AccessibilityService() {
                     "POPUP_SELECT_CLICK_ATTEMPT", info.origin, info.destination, info.fare,
                     info.decision, "상단 팝업 선택 클릭 시도, 대상=$clickTarget, bounds=$bounds", fingerprint
                 )
+                val popupClickStartedAt = SystemClock.elapsedRealtime()
                 val clicked = if (accept != null) {
                     clickNodeOrClickableAncestor(accept, popupNode)
                 } else {
                     clickNodeOrClickableAncestor(popupNode, root)
                 }
+                val popupClickCompletedAt = SystemClock.elapsedRealtime()
+                val popupDecisionAt =
+                    callDecisionCompletedAt[fingerprint] ?: popupClickStartedAt
+                val decisionToClickAttemptMs =
+                    (popupClickStartedAt - popupDecisionAt).coerceAtLeast(0L)
+                val popupClickActionMs =
+                    (popupClickCompletedAt - popupClickStartedAt).coerceAtLeast(0L)
+                val clickResultTiming =
+                    "판정 완료→팝업 선택 클릭 시도 ${decisionToClickAttemptMs}ms, " +
+                    "클릭 명령 처리 ${popupClickActionMs}ms, 결과=" +
+                    (if (clicked) "성공" else "실패")
+                Log.i(TAG_ACTION, "[팝업 처리시간] $clickResultTiming")
+                appendAutomationReport(
+                    "CALL_TIMING", info.origin, info.destination, info.fare,
+                    info.decision, clickResultTiming, fingerprint
+                )
                 if (clicked) {
                     lastPopupActionFingerprint = fingerprint
                     activeCallDetectedAtElapsedMs =
