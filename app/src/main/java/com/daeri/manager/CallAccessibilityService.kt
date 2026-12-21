@@ -467,7 +467,8 @@ class CallAccessibilityService : AccessibilityService() {
 
         processCallList(root)
 
-        if (automationEnabled) inspectTopPopup(root, allowAction = true)
+        // 상세 화면에서 수락 대기 중이면 상단 팝업 감지가 수락 처리를 방해하지 않도록 건너뛴다.
+        if (automationEnabled && !pendingAutoAccept) inspectTopPopup(root, allowAction = true)
 
         if (automationEnabled && !automationScheduled) {
             automationScheduled = true
@@ -1245,22 +1246,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         updateCurrentOrigin(root)
 
-        // 팝업은 목록 탐색보다 먼저 처리한다. 팝업이 떠 있는 동안 일반 목록 동작은 보류한다.
-        val popupHandled = inspectTopPopup(root, allowAction = true)
-        if (popupHandled) {
-            scheduleNextTick()
-            return
-        }
-
-        if (popupActionInProgress) {
-            if (System.currentTimeMillis() - popupActionSince < 1800L) {
-                scheduleNextTick()
-                return
-            }
-            popupActionInProgress = false
-        }
-
-        // 상세 화면에 들어간 경우 기존 수락 버튼 탐색을 계속 사용한다.
+        // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
             val now = System.currentTimeMillis()
             if (now - pendingSince > 15000L) {
@@ -1317,6 +1303,21 @@ class CallAccessibilityService : AccessibilityService() {
             }
             scheduleNextTick()
             return
+        }
+
+        // 상세 화면 대기 상태가 아닐 때만 상단 팝업 감지와 팝업 처리 대기를 수행한다.
+        val popupHandled = inspectTopPopup(root, allowAction = true)
+        if (popupHandled) {
+            scheduleNextTick()
+            return
+        }
+
+        if (popupActionInProgress) {
+            if (System.currentTimeMillis() - popupActionSince < 1800L) {
+                scheduleNextTick()
+                return
+            }
+            popupActionInProgress = false
         }
 
         if (refreshGestureInProgress || scanGestureInProgress) {
