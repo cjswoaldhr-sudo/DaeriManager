@@ -1750,12 +1750,15 @@ class CallAccessibilityService : AccessibilityService() {
             val joined = texts.joinToString(" ")
             val hasStart = texts.any { it.contains("출발") }
             val hasDestination = texts.any { it.contains("도착") }
-            val hasAnyCallValue = hasFare(items) || hasDistance(items) ||
-                joined.contains("분 운행") || joined.contains("분운행")
+            val hasPopupDurationMarker = items.any { item ->
+                Regex("""\d+\s*분\s*운행""")
+                    .containsMatchIn(item.text.replace('\u00A0', ' ').replace('\n', ' ').trim())
+            }
+            val hasAnyCallValue = hasFare(items) || hasDistance(items)
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
-            if (hasStart && hasDestination && hasAnyCallValue && !bounds.isEmpty &&
+            if (hasPopupDurationMarker && hasStart && hasDestination && hasAnyCallValue && !bounds.isEmpty &&
                 bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
                 area > 0 && area < bestArea
             ) {
@@ -1907,6 +1910,12 @@ class CallAccessibilityService : AccessibilityService() {
 
                 val hasFareValue = hasPopupFare(items)
                 val hasDistanceValue = hasPopupDistance(items)
+                // 하단 콜카드는 "17분", 상단 팝업은 "17분 운행"으로 표시된다.
+                // 이 표기 차이를 상단 팝업의 필수 식별자로 사용한다.
+                val hasPopupDurationMarker = items.any { item ->
+                    Regex("""\d+\s*분\s*운행""")
+                        .containsMatchIn(item.text.replace('\u00A0', ' ').replace('\n', ' ').trim())
+                }
 
                 // 목적지 열은 행의 왼쪽 20% 바깥에 표시된다.
                 // 출발지(탕정면)는 첫 번째 열이므로 제외하고, 실제 목적지 텍스트가 있는 행만 고른다.
@@ -1935,7 +1944,8 @@ class CallAccessibilityService : AccessibilityService() {
                     inDestinationColumn && inUpperRow && value.length >= 2 && !isMeta
                 }
 
-                if (hasFareValue && hasDistanceValue && hasDestinationValue && bounds.top < bestTop) {
+                if (hasPopupDurationMarker && hasFareValue && hasDistanceValue &&
+                    hasDestinationValue && bounds.top < bestTop) {
                     best = node
                     bestTop = bounds.top
                 }
