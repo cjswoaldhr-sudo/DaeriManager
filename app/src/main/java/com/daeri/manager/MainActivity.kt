@@ -1886,13 +1886,13 @@ class MainActivity : AppCompatActivity() {
     private fun reportDistanceKm(item: JSONObject): Double? {
         val parts = item.optString("fingerprint").split("|")
         val raw = parts.lastOrNull().orEmpty()
-        return Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+        return Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
             .find(raw)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
     }
 
     private fun sameAutomationReportCall(a: JSONObject, b: JSONObject): Boolean {
         fun normalize(value: String): String =
-            value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+            value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
         if (normalize(a.optString("origin")) != normalize(b.optString("origin"))) return false
         if (normalize(a.optString("destination")) != normalize(b.optString("destination"))) return false
         if (a.optInt("fare", -1) != b.optInt("fare", -1)) return false
@@ -2467,17 +2467,6 @@ class MainActivity : AppCompatActivity() {
             }
             if (values.containsKey("최종규칙")) {
                 detailLines.add("실제 적용된 규칙: ${ruleDescription(value("최종규칙"))}")
-            }
-
-            val baseMinimum = clean(value("기본최소"))
-            val finalMinimum = clean(value("최종최소"))
-            val adjustment = clean(value("조정"))
-            if (baseMinimum.isNotBlank() || finalMinimum.isNotBlank()) {
-                detailLines.add(
-                    "금액 규칙: 기본 ${baseMinimum.ifBlank { "확인 불가" }}원 · 조정 ${adjustment.ifBlank { "0" }}원 · 최종 ${finalMinimum.ifBlank { "확인 불가" }}원"
-                )
-            } else if (values.containsKey("기본최소")) {
-                detailLines.add("금액 규칙: 적용 없음")
             }
 
             if (value("허용거리").isNotBlank()) detailLines.add("허용 거리: ${value("허용거리")}")
