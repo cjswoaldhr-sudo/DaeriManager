@@ -3102,14 +3102,16 @@ class CallAccessibilityService : AccessibilityService() {
 
     // --------------------------------------------------
     // 자동화 판정 보고서
-    //  - 같은 콜이 같은 사유로 반복되면 한 번만 기록한다.
-    //  - 금액이나 사유가 바뀌면 새로 기록한다.
-    //  - 같은 사유로 10분 이상 계속 보이면 한 번 더 기록한다.
-    //  - 클릭 같은 행동 기록은 지금처럼 모두 남긴다.
+    //  - 동일 콜은 상단/하단 출처와 관계없이 한 번만 기록한다.
+    //  - 출발지/목적지/금액이 같고 거리가 1km 이내로 차이나면 중복 처리한다.
+    //  - 동일 콜 재노출은 기존 10분 반복 억제 시간을 유지한다.
     //  - 기록은 메모리에 모았다가 2초에 한 번 저장해 속도를 지킨다.
     // --------------------------------------------------
 
     private data class ReportMemo(val decision: String, val time: Long)
+
+    private fun normalizedReportValue(value: String): String =
+        value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
 
     private val reportMemos = mutableMapOf<String, ReportMemo>()
     private var reportBuffer: MutableList<JSONObject>? = null
@@ -3203,16 +3205,46 @@ class CallAccessibilityService : AccessibilityService() {
             val prefs = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             val strategy = prefs.getString("automationStrategy", "INSTANT") ?: "INSTANT"
 
-            // 같은 화면에서 반복 분석된 동일 콜은 fingerprint로 중복을 줄인다.
-            // 상단 팝업과 하단 콜카드는 source가 달라 별도 기록으로 보존한다.
-            // fingerprint에는 정규화된 출발지/목적지/거리/콜 유형과 금액이 포함된다.
             val effectiveSource = source.ifBlank {
                 if (stage.startsWith("POPUP_")) "상단 팝업" else ""
             }
+
+            // 콜 판정은 상단/하단 출처를 구분하지 않고 실제 콜 정보로 중복 비교한다.
+            // 거리만 1km 이내로 달라진 경우에도 같은 콜로 본다.
+            if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
+                val parts = fingerprint.split("|")
+                val currentDistance = Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+                    .find(parts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                fun normalized(value: String): String =
+                    value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+
+                val buffer = loadReportBuffer()
+                val duplicate = buffer.asReversed().any { saved ->
+                    if (saved.optString("stage") != "CALL_DECISION") return@any false
+                    val age = now - saved.optLong("time", 0L)
+                    if (age < 0L || age >= reportRepeatWindowMs) return@any false
+                    if (normalized(saved.optString("origin")) != normalized(origin)) return@any false
+                    if (normalized(saved.optString("destination")) != normalized(destination)) return@any false
+                    if (saved.optInt("fare", -1) != (fare ?: -1)) return@any false
+
+                    val savedParts = saved.optString("fingerprint").split("|")
+                    val savedDistance = Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+                        .find(savedParts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+                    if (currentDistance != null && savedDistance != null) {
+                        kotlin.math.abs(currentDistance - savedDistance) <= 1.0
+                    } else {
+                        saved.optString("fingerprint") == fingerprint
+                    }
+                }
+                if (duplicate) {
+                    Log.d(TAG_RESULT, "동일 콜 판정보고서 중복 억제(상/하단 통합, 거리 1km 허용): ${origin} → ${destination}, ${fare ?: 0}원")
+                    return
+                }
+            }
+
             val key = if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
-                "CALL_DECISION|$effectiveSource|$fingerprint"
+                "CALL_DECISION|${normalizedReportValue(origin)}|${normalizedReportValue(destination)}|${fare ?: -1}"
             } else {
-                // 그 외 보고서는 기존 기준을 그대로 유지한다.
                 listOf(
                     stage, fingerprint, origin, destination, fare?.toString() ?: "",
                     decision, detail, strategy
@@ -3220,16 +3252,7 @@ class CallAccessibilityService : AccessibilityService() {
             }
             val memo = reportMemos[key]
 
-            if (memo != null && now - memo.time < repeatWindow) {
-                if (stage == "CALL_DECISION") {
-                    Log.d(
-                        TAG_RESULT,
-                        "동일 출처 콜 판정보고서 중복 억제: " +
-                                "${origin} → ${destination}, ${fare ?: 0}원"
-                    )
-                }
-                return
-            }
+            if (memo != null && now - memo.time < repeatWindow) return
 
             // 기억 목록이 너무 커지지 않게 오래된 것부터 정리
             if (reportMemos.size >= 3000) {
@@ -3672,7 +3695,8 @@ class CallAccessibilityService : AccessibilityService() {
                 append("목적지최소=${adjustedMinPrice ?: "없음"}; ")
                 append("공란추가규칙=${blankRuleForAmount?.minPrice ?: "없음"}; ")
                 append("공란금액충족=$blankRuleFareMet; ")
-                append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km")
+                append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km; ")
+                append("발견유형=$source")
             },
             fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|"),
             source = source
