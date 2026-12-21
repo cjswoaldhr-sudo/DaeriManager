@@ -1417,8 +1417,7 @@ class MainActivity : AppCompatActivity() {
             "${format.format(java.util.Date(start))} ~ ${format.format(java.util.Date(end))}"
         }
         AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage("내보낼 시간대를 선택해줘. 한 번에 1시간 분량만 저장해.")
+            .setTitle("$title\n내보낼 시간대를 선택해줘. 한 번에 1시간 분량만 저장해.")
             .setItems(labels.toTypedArray()) { _, which ->
                 val start = buckets[which]
                 val end = start + 60L * 60L * 1000L
