@@ -1438,7 +1438,11 @@ class CallAccessibilityService : AccessibilityService() {
         // 상세확인 전략은 기존 판정 결과를 누적하며 화면을 순차 탐색한다.
         // 즉시처리 전략은 아래의 기존 단일 화면 처리 흐름을 그대로 사용한다.
         if (!instantMode) {
-            scanForwardPage(root, cards)
+            if (scanPhase == ScanPhase.RETURN) {
+                scanReturnPage(root, cards)
+            } else {
+                scanForwardPage(root, cards)
+            }
             return
         }
 
@@ -2569,16 +2573,15 @@ class CallAccessibilityService : AccessibilityService() {
         )
 
         // 상단 팝업은 화면 상단에 계속 표시되므로 목록 복귀 스크롤 없이 바로 재확인한다.
-        if (best.isPopup || scanReturnRemaining == 0) {
-            scanReturnRemaining = 0
+        scanReturnRemaining = if (best.isPopup) {
+            0
+        } else {
+            (scanPageIndex - best.pageIndex).coerceAtLeast(0)
+        }
+        if (scanReturnRemaining == 0) {
             verifyAndClickBestCandidate()
         } else {
-            scanReturnRemaining = (scanPageIndex - best.pageIndex).coerceAtLeast(0)
-            if (scanReturnRemaining == 0) {
-                verifyAndClickBestCandidate()
-            } else {
-                swipeCallList(forward = false)
-            }
+            swipeCallList(forward = false)
         }
     }
 
@@ -2641,7 +2644,7 @@ class CallAccessibilityService : AccessibilityService() {
                 !popupInfo.decision.startsWith("수락 후보") ||
                 popupInfo.fare != candidate.fare
             ) {
-                resetScanState("상단 팝업 최종 재確認 실패")
+                resetScanState("상단 팝업 최종 재확인 실패")
                 scheduleNextTick()
                 return
             }
