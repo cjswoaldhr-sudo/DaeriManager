@@ -1298,6 +1298,24 @@ class MainActivity : AppCompatActivity() {
         header.addView(exportButton)
         card.addView(header)
 
+        val diagnosticsCollectionToggle = CheckBox(this).apply {
+            text = "통합진단로그 수집 (문제 발생 시에만 켜기)"
+            textSize = 11f
+            setTextColor(0xFF68778C.toInt())
+            isChecked = preferences.getBoolean("unifiedDiagnosticsCollectionEnabled", false)
+            setOnCheckedChangeListener { _, checked ->
+                preferences.edit()
+                    .putBoolean("unifiedDiagnosticsCollectionEnabled", checked)
+                    .apply()
+                Toast.makeText(
+                    this@MainActivity,
+                    if (checked) "통합진단로그 수집을 켰습니다." else "통합진단로그 수집을 껐습니다.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        card.addView(diagnosticsCollectionToggle)
+
         val summary = TextView(this).apply {
             textSize = 11f
             setTextColor(0xFF68778C.toInt())
