@@ -577,7 +577,8 @@ class CallAccessibilityService : AccessibilityService() {
         if (items.isEmpty()) return ""
 
         val label = items.firstOrNull {
-            it.text.replace('\u00A0', ' ').trim() == labelText
+            val value = it.text.replace('\u00A0', ' ').trim()
+            value == labelText || value == labelText + "지"
         } ?: return ""
 
         val candidates = items.filter { item ->
@@ -586,6 +587,7 @@ class CallAccessibilityService : AccessibilityService() {
             val addressLines = value.lines().map { it.trim() }.filter { line ->
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
+                    line != "출발지" && line != "도착지" &&
                     !line.contains("운행") &&
                     !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
@@ -609,6 +611,7 @@ class CallAccessibilityService : AccessibilityService() {
             ?.firstOrNull { line ->
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
+                    line != "출발지" && line != "도착지" &&
                     !line.contains("운행") &&
                     !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
