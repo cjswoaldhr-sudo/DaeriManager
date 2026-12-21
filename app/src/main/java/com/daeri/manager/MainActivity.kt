@@ -1427,6 +1427,88 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // 대리운전 근무일 기준: 당일 19:00부터 다음 날 05:00까지
+    private fun showShiftExportPicker(
+        title: String,
+        timestamps: List<Long>,
+        onSelected: (Long, Long, String) -> Unit
+    ) {
+        val calendar = java.util.Calendar.getInstance()
+
+        fun shiftStart(timestamp: Long): Long? {
+            calendar.timeInMillis = timestamp
+            val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
+            if (hour !in 0..4 && hour < 19) return null
+            if (hour < 5) calendar.add(java.util.Calendar.DAY_OF_MONTH, -1)
+            calendar.set(java.util.Calendar.HOUR_OF_DAY, 19)
+            calendar.set(java.util.Calendar.MINUTE, 0)
+            calendar.set(java.util.Calendar.SECOND, 0)
+            calendar.set(java.util.Calendar.MILLISECOND, 0)
+            return calendar.timeInMillis
+        }
+
+        val shiftStarts = timestamps.mapNotNull { shiftStart(it) }.distinct().sortedDescending()
+        if (shiftStarts.isEmpty()) {
+            Toast.makeText(this, "19:00~다음 날 05:00 사이에 내보낼 기록이 없습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        fun showPeriods(weekly: Boolean) {
+            val periods = if (!weekly) {
+                shiftStarts.map { start -> start to (start + 10L * 60L * 60L * 1000L) }
+            } else {
+                shiftStarts.map { shiftDayStart ->
+                    calendar.timeInMillis = shiftDayStart
+                    val dayOfWeek = calendar.get(java.util.Calendar.DAY_OF_WEEK)
+                    val daysSinceMonday = (dayOfWeek + 5) % 7
+                    calendar.add(java.util.Calendar.DAY_OF_MONTH, -daysSinceMonday)
+                    calendar.set(java.util.Calendar.HOUR_OF_DAY, 19)
+                    calendar.set(java.util.Calendar.MINUTE, 0)
+                    calendar.set(java.util.Calendar.SECOND, 0)
+                    calendar.set(java.util.Calendar.MILLISECOND, 0)
+                    val start = calendar.timeInMillis
+                    calendar.add(java.util.Calendar.DAY_OF_MONTH, 7)
+                    calendar.set(java.util.Calendar.HOUR_OF_DAY, 5)
+                    start to calendar.timeInMillis
+                }
+            }.distinctBy { it.first }.sortedByDescending { it.first }
+
+            val dayFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+            val dateTimeFormat = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA)
+            val labels = periods.map { (start, end) ->
+                if (weekly) {
+                    "${dayFormat.format(java.util.Date(start))} 주간  (월 19:00 ~ 다음 주 월 05:00)"
+                } else {
+                    "${dayFormat.format(java.util.Date(start))}  (19:00 ~ 다음 날 05:00)"
+                }
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle(if (weekly) "$title\\n내보낼 주간 근무일을 선택해줘." else "$title\\n내보낼 근무일을 선택해줘.")
+                .setItems(labels.toTypedArray()) { _, which ->
+                    val (start, end) = periods[which]
+                    val fileLabel = if (weekly) {
+                        java.text.SimpleDateFormat("yyyyMMdd_주간", java.util.Locale.KOREA)
+                            .format(java.util.Date(start))
+                    } else {
+                        java.text.SimpleDateFormat("yyyyMMdd_근무일", java.util.Locale.KOREA)
+                            .format(java.util.Date(start))
+                    }
+                    onSelected(start, end, fileLabel)
+                }
+                .setNegativeButton("취소", null)
+                .show()
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("$title\\n추출 단위를 선택해줘.")
+            .setItems(arrayOf("하루 단위 (19:00 ~ 다음 날 05:00)", "일주일 단위 (월요일 19:00 ~ 다음 주 월요일 05:00)")) { _, which ->
+                showPeriods(weekly = which == 1)
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun exportUnifiedDiagnosticsToCsv(uri: Uri) {
         try {
             val start = pendingExportStartTime
@@ -1770,7 +1852,7 @@ class MainActivity : AppCompatActivity() {
 
             Toast.makeText(
                 this,
-                "선택한 1시간 자동화 판정 보고서 ${exportedCount}건을 CSV로 저장했습니다.",
+                "선택한 근무일 기준 자동화 판정 보고서 ${exportedCount}건을 CSV로 저장했습니다.",
                 Toast.LENGTH_LONG
             ).show()
         } catch (e: Exception) {
@@ -2058,7 +2140,7 @@ class MainActivity : AppCompatActivity() {
                     reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
                         ?.optLong("time")?.takeIf { it > 0L }
                 }
-                showHourlyExportPicker(
+                showShiftExportPicker(
                     title = "자동화 판정 보고서 내보내기",
                     timestamps = times
                 ) { start, end, fileLabel ->
