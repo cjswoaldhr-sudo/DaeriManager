@@ -1357,14 +1357,15 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUnifiedDiagnostics() {
         val summary = unifiedDiagnosticsSummary ?: return
         val list = unifiedDiagnosticsList ?: return
+        // 화면에는 자동화 판정 기록만 표시한다.
+        // 상단 팝업 원본/파싱 기록은 통합진단로그 CSV 내보내기에만 포함한다.
         val rows = getUnifiedDiagnosticRows()
+        val visibleRows = rows.filter { it.source == "자동화" }
 
-        val automationCount = rows.count { it.source == "자동화" }
-        val popupCount = rows.count { it.source == "팝업접근성" }
-        summary.text = "전체 ${rows.size}건 · 자동화 ${automationCount}건 · 팝업 원본/파싱 ${popupCount}건 · 최근 기록 100건 표시"
+        summary.text = "자동화 진단 기록 ${visibleRows.size}건 · 최근 기록 100건 표시"
 
         list.removeAllViews()
-        if (rows.isEmpty()) {
+        if (visibleRows.isEmpty()) {
             list.addView(TextView(this).apply {
                 text = "아직 진단 기록이 없습니다. 접근성 서비스를 켜고 카카오T대리 화면에서 테스트하세요."
                 textSize = 12f
@@ -1375,7 +1376,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
-        rows.take(100).forEach { row ->
+        visibleRows.take(100).forEach { row ->
             val item = TextView(this).apply {
                 text = buildString {
                     append("[${timeFormat.format(java.util.Date(row.time))}] [${row.source}] ${row.stage}")
