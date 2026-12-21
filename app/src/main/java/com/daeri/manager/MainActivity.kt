@@ -1726,6 +1726,7 @@ class MainActivity : AppCompatActivity() {
             )
 
             // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙이고 한 줄씩 기록한다.
+            val allItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
                 writer.write(listOf("시간", "콜출처", "처리방식", "단계", "실제 출발지", "출발지", "목적지(콜카드)", "상세 목적지", "금액(원)", "판정결과", "세부내용")
@@ -1733,7 +1734,6 @@ class MainActivity : AppCompatActivity() {
                 for (i in 0 until reports.length()) {
                     val rawItem = reports.optJSONObject(i) ?: continue
                     if (!isUserFacingAutomationReport(rawItem)) continue
-                    val allItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
                     val item = enrichAutomationReport(rawItem, allItems)
                     val timestamp = item.optLong("time")
                     val start = pendingExportStartTime
