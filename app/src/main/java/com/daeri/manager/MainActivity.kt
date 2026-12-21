@@ -1467,6 +1467,35 @@ class MainActivity : AppCompatActivity() {
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
         item.optString("stage") == "CALL_DECISION"
 
+    /**
+     * 상세 화면에서 나중에 수집한 주소 기록을 최초 콜 판정 행에 합쳐 표시한다.
+     * 원본 로그는 별도 단계로 보존해 기존 진단 데이터도 유지한다.
+     */
+    private fun enrichAutomationReport(
+        item: JSONObject,
+        allReports: List<JSONObject>
+    ): JSONObject {
+        val enriched = JSONObject(item.toString())
+        val match = allReports
+            .asSequence()
+            .filter { it.optString("stage") == "DETAIL_ADDRESSES_CAPTURED" }
+            .filter { it.optString("destination") == item.optString("destination") }
+            .filter { it.optInt("fare", -1) == item.optInt("fare", -1) }
+            .filter {
+                kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) <= 30_000L
+            }
+            .maxByOrNull { it.optLong("time", 0L) }
+
+        if (match != null) {
+            enriched.put("detailOrigin", match.optString("detailOrigin"))
+            enriched.put("detailDestination", match.optString("detailDestination"))
+            if (enriched.optString("actualOrigin").isBlank()) {
+                enriched.put("actualOrigin", match.optString("actualOrigin"))
+            }
+        }
+        return enriched
+    }
+
     // 메인 화면의 자동화 진단 요약/진단 CSV는 기존 상세 기록을 계속 사용한다.
     private fun isAutomationDiagnosticRow(item: JSONObject): Boolean =
         item.optString("stage") in setOf(
@@ -1699,11 +1728,13 @@ class MainActivity : AppCompatActivity() {
             // Excel에서 한글이 깨지지 않도록 UTF-8 BOM을 붙이고 한 줄씩 기록한다.
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
-                writer.write(listOf("시간", "콜출처", "처리방식", "단계", "출발지", "도착지", "금액(원)", "판정결과", "세부내용")
+                writer.write(listOf("시간", "콜출처", "처리방식", "단계", "실제 출발지", "출발지", "목적지(콜카드)", "상세 목적지", "금액(원)", "판정결과", "세부내용")
                     .joinToString(",") { csv(it) })
                 for (i in 0 until reports.length()) {
-                    val item = reports.optJSONObject(i) ?: continue
-                    if (!isUserFacingAutomationReport(item)) continue
+                    val rawItem = reports.optJSONObject(i) ?: continue
+                    if (!isUserFacingAutomationReport(rawItem)) continue
+                    val allItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
+                    val item = enrichAutomationReport(rawItem, allItems)
                     val timestamp = item.optLong("time")
                     val start = pendingExportStartTime
                     val end = pendingExportEndTime
@@ -1712,8 +1743,10 @@ class MainActivity : AppCompatActivity() {
                     val time = dateFormat.format(java.util.Date(timestamp))
                     val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
                     val stage = stageName(item.optString("stage"))
-                    val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+                    val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
+                    val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
                     val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+                    val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
                     val fare = if (item.isNull("fare")) "" else item.optString("fare")
                     val decision = item.optString("decision")
                     val detail = automationReportDisplayDetail(item)
@@ -1729,7 +1762,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     writer.newLine()
-                    writer.write(listOf(time, callSource, strategy, stage, origin, destination, fare, decision, detail)
+                    writer.write(listOf(time, callSource, strategy, stage, actualOrigin, detailOrigin, destination, detailDestination, fare, decision, detail)
                         .joinToString(",") { csv(it) })
                     exportedCount++
                 }
@@ -1790,10 +1823,11 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
         }
 
+        val allReportItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
         val visibleReports = uniqueAutomationReports(
-            (0 until reports.length()).mapNotNull { index ->
-                reports.optJSONObject(index)?.takeIf { isUserFacingAutomationReport(it) }
-            }
+            allReportItems
+                .filter { isUserFacingAutomationReport(it) }
+                .map { enrichAutomationReport(it, allReportItems) }
         )
         if (visibleReports.isEmpty()) {
             AlertDialog.Builder(this)
@@ -1828,8 +1862,10 @@ class MainActivity : AppCompatActivity() {
                 else -> item.optString("stage").ifBlank { "판정 기록" }
             }
 
-            val origin = item.optString("origin").takeUnless { it == "null" }.orEmpty()
+            val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
+            val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
+            val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
             val detail = automationReportDisplayDetail(item)
             val values = mutableMapOf<String, String>()
@@ -1922,11 +1958,17 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
-            if (origin.isNotBlank()) {
-                addReportText("▶ 출발지  $origin", 0xFF65A844.toInt(), 13f, true, 8)
+            if (actualOrigin.isNotBlank()) {
+                addReportText("▶ 실제 출발지  $actualOrigin", 0xFF65A844.toInt(), 13f, true, 8)
+            }
+            if (detailOrigin.isNotBlank()) {
+                addReportText("▶ 출발지  $detailOrigin", 0xFF65A844.toInt(), 13f, true, 4)
             }
             if (destination.isNotBlank()) {
                 addReportText("▶ 목적지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
+            }
+            if (detailDestination.isNotBlank()) {
+                addReportText("▶ 상세 목적지  $detailDestination", 0xFF2878D0.toInt(), 13f, true, 4)
             }
 
             val decisionColor = when {
