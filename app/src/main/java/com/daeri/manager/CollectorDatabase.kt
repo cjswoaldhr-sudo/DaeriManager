@@ -535,6 +535,27 @@ class CollectorDatabase(context: Context) :
         return result
     }
 
+    fun getPopupLogsBetween(startTime: Long, endTime: Long): List<CollectorLog> {
+        val result = mutableListOf<CollectorLog>()
+        readableDatabase.rawQuery(
+            "SELECT id, log_time, level, stage, message FROM collector_logs " +
+                    "WHERE stage IN ('팝업진단', '팝업파싱') AND log_time >= ? AND log_time < ? " +
+                    "ORDER BY log_time ASC",
+            arrayOf(startTime.toString(), endTime.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(CollectorLog(
+                    id = cursor.getLong(0),
+                    logTime = cursor.getLong(1),
+                    level = cursor.getString(2) ?: "INFO",
+                    stage = cursor.getString(3) ?: "",
+                    message = cursor.getString(4) ?: ""
+                ))
+            }
+        }
+        return result
+    }
+
     fun clearPopupLogs() {
         writableDatabase.delete(
             "collector_logs",
