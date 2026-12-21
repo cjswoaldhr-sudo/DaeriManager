@@ -1867,36 +1867,86 @@ class CallAccessibilityService : AccessibilityService() {
     private fun findTopPopupNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val rootBounds = Rect()
         root.getBoundsInScreen(rootBounds)
+        if (rootBounds.isEmpty) return null
+
+        // 상단 팝업은 제목/컬럼명이 별도 형제 노드이고,
+        // 실제 콜 한 건은 그 아래 독립된 클릭 가능 행으로 구성된다.
+        // 따라서 제목과 콜 값이 한 노드 안에 모두 있어야 한다는 기존 조건을 사용하지 않는다.
+        val rootItems = mutableListOf<TextItem>()
+        collectTextItems(root, rootItems)
+        val rootTexts = rootItems.map {
+            it.text.replace('\u00A0', ' ').replace('\n', ' ').trim()
+        }
+        val hasPopupTitle = rootTexts.any { it.contains("콜 대기중") || it.contains("콜대기중") }
+        val hasOriginHeader = rootTexts.any { it == "출발지" }
+        val hasDestinationHeader = rootTexts.any { it == "도착지" }
+        val hasFareHeader = rootTexts.any { it == "실제수익" }
+
+        if (!hasPopupTitle || !hasOriginHeader || !hasDestinationHeader || !hasFareHeader) {
+            return null
+        }
+
         var best: AccessibilityNodeInfo? = null
-        var bestArea = Int.MAX_VALUE
+        var bestTop = Int.MAX_VALUE
 
         fun walk(node: AccessibilityNodeInfo) {
-            val items = mutableListOf<TextItem>()
-            collectTextItems(node, items)
-            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
-            val joined = texts.joinToString(" ")
-            val hasStart = texts.any { it.contains("출발") }
-            val hasDestination = texts.any { it.contains("도착") }
-            // 상단 팝업은 출발지+거리, 결제방식+금액이 한 텍스트 노드에 합쳐져 내려올 수 있다.
-            // 일반 하단 콜카드의 기존 파싱 기준은 그대로 두고 팝업 탐색에서만 포함 문자열을 허용한다.
-            val hasFareValue = hasPopupFare(items)
-            val hasDistanceValue = hasPopupDistance(items)
-            val hasTripTime = joined.contains("분운행") || joined.contains("분 운행")
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
-            if (hasStart && hasDestination && hasFareValue && hasDistanceValue &&
-                hasTripTime && !bounds.isEmpty && bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
-                area > 0 && area < bestArea
+
+            if (
+                node !== root &&
+                node.isClickable &&
+                node.childCount >= 3 &&
+                !bounds.isEmpty &&
+                bounds.width() >= rootBounds.width() * 0.70f &&
+                bounds.height() in 60..800 &&
+                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f
             ) {
-                best = node
-                bestArea = area
+                val items = mutableListOf<TextItem>()
+                collectTextItems(node, items)
+
+                val hasFareValue = hasPopupFare(items)
+                val hasDistanceValue = hasPopupDistance(items)
+
+                // 목적지 열은 행의 왼쪽 20% 바깥에 표시된다.
+                // 출발지(탕정면)는 첫 번째 열이므로 제외하고, 실제 목적지 텍스트가 있는 행만 고른다.
+                val hasDestinationValue = items.any { item ->
+                    val value = item.text
+                        .replace('\u00A0', ' ')
+                        .replace('\n', ' ')
+                        .trim()
+                    val centerX = item.bounds.centerX()
+                    val centerY = item.bounds.centerY()
+                    val inDestinationColumn =
+                        centerX > bounds.left + bounds.width() * 0.20f &&
+                            centerX < bounds.left + bounds.width() * 0.90f
+                    val inUpperRow =
+                        centerY < bounds.top + bounds.height() * 0.70f
+                    val isMeta =
+                        value.isBlank() ||
+                            value == "출발지" || value == "도착지" ||
+                            value == "실제수익" ||
+                            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(value) ||
+                            Regex("""^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$""", RegexOption.IGNORE_CASE).matches(value) ||
+                            Regex("""^\s*\d+\s*분(?:운행)?\s*$""").matches(value) ||
+                            value.contains("카드") || value.contains("확정") ||
+                            value.contains("콜밭도착") || value.contains("제휴") ||
+                            value.contains("경유") || value.contains("추천가")
+                    inDestinationColumn && inUpperRow && value.length >= 2 && !isMeta
+                }
+
+                if (hasFareValue && hasDistanceValue && hasDestinationValue && bounds.top < bestTop) {
+                    best = node
+                    bestTop = bounds.top
+                }
             }
+
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 walk(child)
             }
         }
+
         walk(root)
         return best
     }
