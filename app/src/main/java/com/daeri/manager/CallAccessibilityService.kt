@@ -190,6 +190,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastPopupFailureTimingSignature = ""
     // 하단 일반 콜카드의 최초 분석시간은 콜별로 한 번만 보고서에 남긴다.
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
+    // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
+    private val automationSessionDecisionKeys = mutableSetOf<String>()
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
@@ -1046,6 +1048,7 @@ class CallAccessibilityService : AccessibilityService() {
                 .apply()
 
             automationEnabled = true
+            automationSessionDecisionKeys.clear()
             refreshCount = 0
             pendingAutoAccept = false
             pendingSince = 0L
@@ -1435,6 +1438,27 @@ class CallAccessibilityService : AccessibilityService() {
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeLowerCallCard(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
+
+            // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
+            // 현재 자동화 세션에서 한 번씩 별도 기록한다. 반복 접근성 이벤트는 세션 키로 억제한다.
+            val sessionDecisionKey = fingerprint + "|" + (info.fare ?: -1)
+            if (automationSessionDecisionKeys.add(sessionDecisionKey)) {
+                if (automationSessionDecisionKeys.size > 3000) automationSessionDecisionKeys.clear()
+                appendAutomationReport(
+                    stage = "AUTOMATION_CALL_DECISION",
+                    origin = info.origin,
+                    destination = info.destination,
+                    fare = info.fare,
+                    decision = info.decision,
+                    detail = "매크로 실행 중 콜 분석. 거리=" + info.distance + ", 제휴=" + info.isAffiliate +
+                        ", 경유=" + info.hasWaypoint + ", 추천가=" + info.isRecommendedFare +
+                        "; 판정=" + info.decision + "; 발견유형=하단 일반 콜카드",
+                    fingerprint = fingerprint,
+                    source = "하단 일반 콜카드",
+                    actualOrigin = currentOrigin
+                )
+            }
+
             if (lowerCardTimingFingerprints.add(fingerprint)) {
                 if (lowerCardTimingFingerprints.size > 1000) lowerCardTimingFingerprints.clear()
                 val analysisElapsedMs =
