@@ -1531,8 +1531,14 @@ class CallAccessibilityService : AccessibilityService() {
         val popupNode = findTopPopupNode(root) ?: run {
             val candidate = findTopPopupCandidateNode(root)
             if (candidate != null) {
-                captureTopPopupDiagnostics(candidate, null, "팝업 후보 발견, 필수 정보 인식 조건 미충족")
-                return false
+                captureTopPopupDiagnostics(candidate, null, "운행 표식으로 상단 팝업 감지; 상세 분석 노드 확정 대기")
+                // '약 ○○분 운행'이 보이는 동안은 하단 콜카드 처리를 절대 허용하지 않는다.
+                return true
+            }
+            if (hasTopPopupDurationMarker(root)) {
+                captureTopPopupDiagnostics(root, null, "운행 표식 감지; 팝업 정보 영역 확정 대기")
+                // 팝업 표식은 확인됐지만 분석용 노드를 못 찾은 경우도 fail-closed.
+                return true
             }
             lastPopupFingerprint = ""
             lastPopupRawSignature = ""
@@ -1616,7 +1622,7 @@ class CallAccessibilityService : AccessibilityService() {
         root.getBoundsInScreen(rootBounds)
 
         // 상단 팝업은 화면 상단 55% 안에 있는 독립 콜 블록만 인정한다.
-        if (bounds.isEmpty || bounds.top > rootBounds.top + rootBounds.height() * 0.55f) return false
+        if (bounds.isEmpty || bounds.top > rootBounds.top + rootBounds.height() * 0.55f) return true
 
         if (fingerprint != lastPopupFingerprint) {
             lastPopupFingerprint = fingerprint
@@ -1726,46 +1732,44 @@ class CallAccessibilityService : AccessibilityService() {
                         "POPUP_SELECT_CLICK_FAILED", info.origin, info.destination, info.fare,
                         info.decision, "상단 팝업 선택 클릭 시도가 실패함, 대상=$clickTarget", fingerprint
                     )
+                    // 팝업 본체 클릭 실패 시에도 같은 콜이 깔린 하단 카드를 대신 누르지 않는다.
+                    return true
                 }
             }
-            // 상세확인 전략에서는 팝업을 하단 목록 후보와 함께 비교한다.
+            // 상세확인 전략에서는 기존처럼 팝업을 하단 목록 후보와 비교한다.
             return false
         }
-        return false
+        // 상단 팝업이 화면에 있는 동안은 하단의 동일 콜카드를 자동 처리하지 않는다.
+        return true
     }
 
     private fun findTopPopupCandidateNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val rootBounds = Rect()
         root.getBoundsInScreen(rootBounds)
+        if (rootBounds.isEmpty) return null
+
         var best: AccessibilityNodeInfo? = null
         var bestArea = Int.MAX_VALUE
+
         fun walk(node: AccessibilityNodeInfo) {
-            val items = mutableListOf<TextItem>()
-            collectTextItems(node, items)
-            val texts = items.map { it.text.replace('\u00A0', ' ').trim() }
-            val joined = texts.joinToString(" ")
-            val hasStart = texts.any { it.contains("출발") }
-            val hasDestination = texts.any { it.contains("도착") }
-            val hasPopupDurationMarker = items.any { item ->
-                Regex("""\d+\s*분\s*운행""")
-                    .containsMatchIn(item.text.replace('\u00A0', ' ').replace('\n', ' ').trim())
-            }
-            val hasAnyCallValue = hasFare(items) || hasDistance(items)
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-            val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
-            if (hasPopupDurationMarker && hasStart && hasDestination && hasAnyCallValue && !bounds.isEmpty &&
+            if (!bounds.isEmpty &&
                 bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
-                area > 0 && area < bestArea
+                hasTopPopupDurationMarker(node)
             ) {
-                best = node
-                bestArea = area
+                val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
+                if (area > 0 && area < bestArea) {
+                    best = node
+                    bestArea = area
+                }
             }
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
                 walk(child)
             }
         }
+
         walk(root)
         return best
     }
@@ -1863,87 +1867,43 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
+    // 상단 팝업의 유일한 화면 식별 표식: '약 ○○분 운행'.
+    // 하단 콜카드에는 '운행'이 붙지 않으므로 다른 제목/열 이름은 식별 조건으로 사용하지 않는다.
+    private fun hasTopPopupDurationMarker(node: AccessibilityNodeInfo): Boolean {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(node, items)
+        return items.any { item ->
+            Regex("""\\d+\\s*분\\s*운행""")
+                .containsMatchIn(item.text.replace('\\u00A0', ' ').replace('\\n', ' ').trim())
+        }
+    }
+
     private fun findTopPopupNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val rootBounds = Rect()
         root.getBoundsInScreen(rootBounds)
         if (rootBounds.isEmpty) return null
 
-        // 상단 팝업은 제목/컬럼명이 별도 형제 노드이고,
-        // 실제 콜 한 건은 그 아래 독립된 클릭 가능 행으로 구성된다.
-        // 따라서 제목과 콜 값이 한 노드 안에 모두 있어야 한다는 기존 조건을 사용하지 않는다.
-        val rootItems = mutableListOf<TextItem>()
-        collectTextItems(root, rootItems)
-        val rootTexts = rootItems.map {
-            it.text.replace('\u00A0', ' ').replace('\n', ' ').trim()
-        }
-        val hasPopupTitle = rootTexts.any { it.contains("콜 대기중") || it.contains("콜대기중") }
-        val hasOriginHeader = rootTexts.any { it == "출발지" }
-        val hasDestinationHeader = rootTexts.any { it == "도착지" }
-        val hasFareHeader = rootTexts.any { it == "실제수익" }
-
-        if (!hasPopupTitle || !hasOriginHeader || !hasDestinationHeader || !hasFareHeader) {
-            return null
-        }
-
         var best: AccessibilityNodeInfo? = null
-        var bestTop = Int.MAX_VALUE
+        var bestArea = Int.MAX_VALUE
 
         fun walk(node: AccessibilityNodeInfo) {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
-
-            if (
-                node !== root &&
-                node.isClickable &&
-                node.childCount >= 3 &&
-                !bounds.isEmpty &&
-                bounds.width() >= rootBounds.width() * 0.70f &&
-                bounds.height() in 60..800 &&
-                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f
+            if (!bounds.isEmpty &&
+                bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
+                hasTopPopupDurationMarker(node)
             ) {
                 val items = mutableListOf<TextItem>()
                 collectTextItems(node, items)
 
-                val hasFareValue = hasPopupFare(items)
-                val hasDistanceValue = hasPopupDistance(items)
-                // 하단 콜카드는 "17분", 상단 팝업은 "17분 운행"으로 표시된다.
-                // 이 표기 차이를 상단 팝업의 필수 식별자로 사용한다.
-                val hasPopupDurationMarker = items.any { item ->
-                    Regex("""\d+\s*분\s*운행""")
-                        .containsMatchIn(item.text.replace('\u00A0', ' ').replace('\n', ' ').trim())
-                }
-
-                // 목적지 열은 행의 왼쪽 20% 바깥에 표시된다.
-                // 출발지(탕정면)는 첫 번째 열이므로 제외하고, 실제 목적지 텍스트가 있는 행만 고른다.
-                val hasDestinationValue = items.any { item ->
-                    val value = item.text
-                        .replace('\u00A0', ' ')
-                        .replace('\n', ' ')
-                        .trim()
-                    val centerX = item.bounds.centerX()
-                    val centerY = item.bounds.centerY()
-                    val inDestinationColumn =
-                        centerX > bounds.left + bounds.width() * 0.20f &&
-                            centerX < bounds.left + bounds.width() * 0.90f
-                    val inUpperRow =
-                        centerY < bounds.top + bounds.height() * 0.70f
-                    val isMeta =
-                        value.isBlank() ||
-                            value == "출발지" || value == "도착지" ||
-                            value == "실제수익" ||
-                            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(value) ||
-                            Regex("""^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$""", RegexOption.IGNORE_CASE).matches(value) ||
-                            Regex("""^\s*\d+\s*분(?:운행)?\s*$""").matches(value) ||
-                            value.contains("카드") || value.contains("확정") ||
-                            value.contains("콜밭도착") || value.contains("제휴") ||
-                            value.contains("경유") || value.contains("추천가")
-                    inDestinationColumn && inUpperRow && value.length >= 2 && !isMeta
-                }
-
-                if (hasPopupDurationMarker && hasFareValue && hasDistanceValue &&
-                    hasDestinationValue && bounds.top < bestTop) {
-                    best = node
-                    bestTop = bounds.top
+                // 금액/거리는 팝업 식별 조건이 아니라 기존 콜 정보 분석에 필요한 값이다.
+                // 이 값들이 함께 들어 있는 가장 작은 노드 묶음을 분석 대상으로 선택한다.
+                if (hasPopupFare(items) && hasPopupDistance(items)) {
+                    val area = bounds.width().coerceAtLeast(0) * bounds.height().coerceAtLeast(0)
+                    if (area > 0 && area < bestArea) {
+                        best = node
+                        bestArea = area
+                    }
                 }
             }
 
