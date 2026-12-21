@@ -1193,7 +1193,7 @@ class CallAccessibilityService : AccessibilityService() {
         val newResults = mutableListOf<String>()
 
         cards.forEachIndexed { index, card ->
-            val info = analyzeCall(card) ?: return@forEachIndexed
+            val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
             val previous = seenCalls[fingerprint]
 
@@ -1330,7 +1330,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         cards.forEach { card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeCall(card) ?: return@forEach
+            val info = analyzeLowerCallCard(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
             if (lowerCardTimingFingerprints.add(fingerprint)) {
                 if (lowerCardTimingFingerprints.size > 1000) lowerCardTimingFingerprints.clear()
@@ -1367,7 +1367,7 @@ class CallAccessibilityService : AccessibilityService() {
                     popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
 
                 if (isTopPopup) {
-                    val popupInfo = analyzeCall(popupNode, allowEmbeddedPopupValues = true, source = "상단 팝업")
+                    val popupInfo = analyzeTopPopup(popupNode)
                     if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
                         val popupFare = popupInfo.fare
                         val popupFingerprint = createFingerprint(popupInfo)
@@ -1543,7 +1543,7 @@ class CallAccessibilityService : AccessibilityService() {
             return false
         }
         val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
-        val info = analyzeCall(popupNode, allowEmbeddedPopupValues = true, source = "상단 팝업")
+        val info = analyzeTopPopup(popupNode)
         if (info == null) {
             val analysisFailedAt = SystemClock.elapsedRealtime()
             val failedElapsedMs = (analysisFailedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
@@ -1674,11 +1674,9 @@ class CallAccessibilityService : AccessibilityService() {
                     info.decision, "상단 팝업 선택 클릭 시도, 대상=$clickTarget, bounds=$bounds", fingerprint
                 )
                 val popupClickStartedAt = SystemClock.elapsedRealtime()
-                val clicked = if (accept != null) {
+                // 명시적인 수락 버튼 노드가 없으면 팝업 본체를 대체 클릭하지 않는다.
+                val clicked = accept != null &&
                     clickNodeOrClickableAncestor(accept, popupNode)
-                } else {
-                    clickNodeOrClickableAncestor(popupNode, root)
-                }
                 val popupClickCompletedAt = SystemClock.elapsedRealtime()
                 val popupDecisionAt =
                     callDecisionCompletedAt[fingerprint] ?: popupClickStartedAt
@@ -2166,7 +2164,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             val currentPopup = findTopPopupNode(currentRoot)
             val currentInfo = currentPopup?.let {
-                analyzeCall(it, allowEmbeddedPopupValues = true, source = "상단 팝업")
+                analyzeTopPopup(it)
             }
 
             // 팝업 노드는 찾았지만 내용을 다시 판독하지 못한 경우, 닫혔다고 단정하지 않는다.
@@ -2307,7 +2305,7 @@ class CallAccessibilityService : AccessibilityService() {
         var eligibleCount = 0
 
         cards.forEachIndexed { index, card ->
-            val info = analyzeCall(card) ?: return@forEachIndexed
+            val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
 
             if (info.isAffiliate) {
@@ -2360,7 +2358,7 @@ class CallAccessibilityService : AccessibilityService() {
         if (cards.isEmpty()) return "EMPTY"
 
         return cards.mapNotNull { card ->
-            val info = analyzeCall(card) ?: return@mapNotNull null
+            val info = analyzeLowerCallCard(card) ?: return@mapNotNull null
 
             createFingerprint(info) + "#" + (info.fare?.toString() ?: "")
         }.joinToString("||").ifBlank { "EMPTY" }
@@ -2481,7 +2479,7 @@ class CallAccessibilityService : AccessibilityService() {
         var matchedInfo: CallInfo? = null
 
         for (card in cards) {
-            val info = analyzeCall(card) ?: continue
+            val info = analyzeLowerCallCard(card) ?: continue
 
             if (createFingerprint(info) == candidate.fingerprint) {
                 matchedCard = card
@@ -3314,7 +3312,16 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun analyzeCall(
+    /** 하단 일반 콜카드 전용 진입점. 기존 일반 텍스트 추출 규칙을 유지한다. */
+    private fun analyzeLowerCallCard(card: AccessibilityNodeInfo): CallInfo? =
+        analyzeCallInternal(card, allowEmbeddedPopupValues = false, source = "하단 콜카드")
+
+    /** 상단 팝업 전용 진입점. 팝업 결합 텍스트 추출 규칙을 사용한다. */
+    private fun analyzeTopPopup(popup: AccessibilityNodeInfo): CallInfo? =
+        analyzeCallInternal(popup, allowEmbeddedPopupValues = true, source = "상단 팝업")
+
+    /** 두 화면 경로가 공유하는 최종 콜 조건 판정 엔진. */
+    private fun analyzeCallInternal(
         card: AccessibilityNodeInfo,
         allowEmbeddedPopupValues: Boolean = false,
         source: String = "하단 콜카드"
