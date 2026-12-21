@@ -3111,7 +3111,7 @@ class CallAccessibilityService : AccessibilityService() {
     private data class ReportMemo(val decision: String, val time: Long)
 
     private fun normalizedReportValue(value: String): String =
-        value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+        value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
 
     private val reportMemos = mutableMapOf<String, ReportMemo>()
     private var reportBuffer: MutableList<JSONObject>? = null
@@ -3213,10 +3213,10 @@ class CallAccessibilityService : AccessibilityService() {
             // 거리만 1km 이내로 달라진 경우에도 같은 콜로 본다.
             if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
                 val parts = fingerprint.split("|")
-                val currentDistance = Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+                val currentDistance = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
                     .find(parts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                 fun normalized(value: String): String =
-                    value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+                    value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
 
                 val buffer = loadReportBuffer()
                 val duplicate = buffer.asReversed().any { saved ->
@@ -3228,7 +3228,7 @@ class CallAccessibilityService : AccessibilityService() {
                     if (saved.optInt("fare", -1) != (fare ?: -1)) return@any false
 
                     val savedParts = saved.optString("fingerprint").split("|")
-                    val savedDistance = Regex("""(\\d+(?:\\.\\d+)?)\\s*km""", RegexOption.IGNORE_CASE)
+                    val savedDistance = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
                         .find(savedParts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                     if (currentDistance != null && savedDistance != null) {
                         kotlin.math.abs(currentDistance - savedDistance) <= 1.0
