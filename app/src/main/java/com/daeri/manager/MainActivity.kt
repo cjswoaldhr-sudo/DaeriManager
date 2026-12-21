@@ -1828,7 +1828,8 @@ class MainActivity : AppCompatActivity() {
             "CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
             "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
             "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
-            "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED"
+            "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED",
+            "POPUP_PARSE_TIMING"
         )
 
     private fun automationReportDisplayDetail(item: JSONObject): String =
@@ -1869,6 +1870,7 @@ class MainActivity : AppCompatActivity() {
                 "CANDIDATE_NOT_SELECTED" -> "다른 콜 우선 처리"
                 "POPUP_PARSE_FAILED" -> "상단 팝업 콜 정보 인식 실패"
                 "POPUP_PARSE_REJECTED" -> "상단 팝업 목적지 인식 오류"
+                "POPUP_PARSE_TIMING" -> "상단 팝업 분석시간"
                 else -> stage.ifBlank { "판정 기록" }
             }
 
