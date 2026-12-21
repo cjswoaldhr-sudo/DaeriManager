@@ -1166,6 +1166,32 @@ class MainActivity : AppCompatActivity() {
         }
 
 
+        val popupLogs = try {
+            if (startTime != null && endTime != null) {
+                collectorDatabase.getPopupLogsBetween(startTime, endTime)
+            } else {
+                collectorDatabase.getRecentPopupLogs(2000)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        popupLogs.forEach { log ->
+            rows.add(
+                UnifiedDiagnosticRow(
+                    time = log.logTime,
+                    source = "팝업접근성",
+                    level = log.level,
+                    stage = log.stage,
+                    origin = "",
+                    destination = "",
+                    fare = "",
+                    decision = "",
+                    detail = log.message
+                )
+            )
+        }
+
         return rows.sortedByDescending { it.time }
     }
 
