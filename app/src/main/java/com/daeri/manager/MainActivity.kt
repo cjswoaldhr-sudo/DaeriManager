@@ -1912,11 +1912,32 @@ class MainActivity : AppCompatActivity() {
         else a.optString("fingerprint") == b.optString("fingerprint")
     }
 
+    private fun isTopPopupAutomationReport(item: JSONObject): Boolean {
+        val source = item.optString("source")
+        val detail = item.optString("detail")
+        return item.optString("stage").startsWith("POPUP_") ||
+                source.contains("상단 팝업") ||
+                detail.contains("선택출처=상단 팝업") ||
+                detail.contains("발견유형=상단 팝업")
+    }
+
     private fun uniqueAutomationReports(items: List<JSONObject>): List<JSONObject> {
         val unique = mutableListOf<JSONObject>()
         items.forEach { item ->
-            if (unique.none { previous -> sameAutomationReportCall(previous, item) }) {
+            val duplicateIndex = unique.indexOfFirst { previous ->
+                sameAutomationReportCall(previous, item)
+            }
+
+            if (duplicateIndex < 0) {
                 unique.add(item)
+            } else {
+                // 같은 콜이 상단 팝업과 하단 목록 양쪽에서 잡혔다면 상단 기록을 대표로 표시한다.
+                val previous = unique[duplicateIndex]
+                if (isTopPopupAutomationReport(item) &&
+                    !isTopPopupAutomationReport(previous)
+                ) {
+                    unique[duplicateIndex] = item
+                }
             }
         }
         return unique
