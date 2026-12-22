@@ -1631,6 +1631,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sameAutomationReportCall(a: JSONObject, b: JSONObject): Boolean {
+        // 상단 팝업과 하단 콜카드는 같은 콜이어도 각각 별도 행으로 표시한다.
+        if (isTopPopupAutomationReport(a) != isTopPopupAutomationReport(b)) return false
         fun normalize(value: String): String =
             value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
         // origin은 운행 중 바뀌는 '내 위치'이므로 중복 판정 기준에서 제외한다.
@@ -1677,7 +1679,8 @@ class MainActivity : AppCompatActivity() {
                 .filter { first ->
                     val candidate = merged[first]
                     val firstDecision = candidate.optString("decision")
-                    firstDecision.contains("수락 후보") &&
+                    isTopPopupAutomationReport(candidate) == isTopPopupAutomationReport(second) &&
+                        firstDecision.contains("수락 후보") &&
                         firstDecision.contains("상세 확인") &&
                         candidate.optInt("fare", -1) == secondFare &&
                         kotlin.math.abs(second.optLong("time", 0L) - candidate.optLong("time", 0L)) <= 120_000L &&
