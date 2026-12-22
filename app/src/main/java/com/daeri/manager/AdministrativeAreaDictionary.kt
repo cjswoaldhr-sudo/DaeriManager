@@ -408,26 +408,128 @@ object AdministrativeAreaDictionary {
     )
 
     fun addressKeywords(value: String): List<String> {
-        val tokens = value.replace('\u00A0', ' ').trim().split(Regex("""\s+""")).filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
-        val normalized = tokens.map { it.replace(" ", "") }
-        val cityToken = normalized.firstOrNull { it == "천안" || it == "천안시" || it == "아산" || it == "아산시" } ?: return emptyList()
-        val city = if (cityToken.startsWith("천안")) "천안시" else "아산시"
-        val cityIndex = normalized.indexOf(cityToken)
-        val possibleTokens = areas.filter { it.city == city }.flatMap { listOf(it.district, it.unit, it.ri) }.filter { it.isNotBlank() }.toSet()
+        // 공백이 있거나 없어도 동일하게 분석할 수 있도록 비교용 문자열을 만든다.
+        val cleaned = value
+            .replace('\u00A0', ' ')
+            .trim()
+        if (cleaned.isBlank()) return emptyList()
+
+        val compact = cleaned.replace(Regex("""\s+"""), "")
+        val spacedTokens = cleaned.split(Regex("""\s+""")).filter { it.isNotBlank() }
+
+        // 천안시/아산시라는 시 단위 표기가 실제 주소에 있는 경우만 우선 인식한다.
+        // 예전 데이터처럼 '천안', '아산'만 별도 토큰으로 들어온 경우도 보조 지원한다.
+        val cityMatches = listOf("천안시", "아산시")
+            .mapNotNull { name ->
+                val index = compact.indexOf(name)
+                if (index >= 0) index to name else null
+            }
+            .sortedBy { it.first }
+
+        val cityMatch = cityMatches.firstOrNull()
+        val city: String
+        val cityEnd: Int
+
+        if (cityMatch != null) {
+            city = cityMatch.second
+            cityEnd = cityMatch.first + city.length
+        } else {
+            val aliasToken = spacedTokens.firstOrNull { it == "천안" || it == "아산" }
+                ?: return emptyList()
+            city = if (aliasToken == "천안") "천안시" else "아산시"
+            val aliasIndex = compact.indexOf(aliasToken)
+            cityEnd = aliasIndex + aliasToken.length
+        }
+
         val result = mutableListOf<String>()
         result += if (city == "천안시") listOf("천안", "천안시") else listOf("아산", "아산시")
-        val afterCity = normalized.drop(cityIndex + 1)
-        afterCity.forEach { if (it in possibleTokens) result += it }
-        // 도로명주소가 함께 들어온 경우 기존 기본그룹 키워드 매칭도 유지한다.
-        val localUnitIndex = afterCity.indexOfFirst { token ->
-            areas.any { it.city == city && (it.unit == token || it.ri == token) }
+
+        // 해당 시에 속한 구를 먼저 찾고, 그 구/시 안에 실제로 속한 읍·면·동을 찾는다.
+        // 공백 단위가 아닌 문자열 위치를 기준으로 찾으므로 '서북구직산읍'도 분리된다.
+        val cityAreas = areas.filter { it.city == city }
+        val districtCandidates = cityAreas
+            .filter { it.kind == "구" && it.district.isNotBlank() }
+            .map { it.district }
+            .distinct()
+
+        val districtMatch = districtCandidates
+            .mapNotNull { name ->
+                val index = compact.indexOf(name, cityEnd)
+                if (index >= 0) index to name else null
+            }
+            .sortedWith(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
+            .firstOrNull()
+
+        var searchFrom = cityEnd
+        var matchedDistrict = ""
+
+        if (districtMatch != null) {
+            matchedDistrict = districtMatch.second
+            result += matchedDistrict
+            searchFrom = districtMatch.first + matchedDistrict.length
         }
-        if (localUnitIndex >= 0) {
-            afterCity.drop(localUnitIndex + 1).forEach { token ->
-                if (token.endsWith("로") || token.endsWith("길")) result += token
+
+        val unitCandidates = cityAreas
+            .filter { area ->
+                area.unit.isNotBlank() &&
+                    area.ri.isBlank() &&
+                    area.kind in setOf("읍", "면", "법정동", "행정동") &&
+                    (matchedDistrict.isBlank() || area.district.isBlank() || area.district == matchedDistrict)
+            }
+            .map { it.unit }
+            .distinct()
+
+        val unitMatch = unitCandidates
+            .mapNotNull { name ->
+                val index = compact.indexOf(name, searchFrom)
+                if (index >= 0) index to name else null
+            }
+            .sortedWith(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
+            .firstOrNull()
+
+        var matchedUnit = ""
+        var unitEnd = searchFrom
+
+        if (unitMatch != null) {
+            matchedUnit = unitMatch.second
+            result += matchedUnit
+            unitEnd = unitMatch.first + matchedUnit.length
+
+            // 리는 반드시 방금 확인한 시·구·읍·면 소속 자료에서만 찾는다.
+            // 다른 지역에 같은 이름의 리가 있어도 잘못 끌어오지 않는다.
+            val riCandidates = cityAreas
+                .filter { area ->
+                    area.ri.isNotBlank() &&
+                        area.unit == matchedUnit &&
+                        (matchedDistrict.isBlank() || area.district.isBlank() || area.district == matchedDistrict)
+                }
+                .map { it.ri }
+                .distinct()
+
+            val riMatch = riCandidates
+                .mapNotNull { name ->
+                    val index = compact.indexOf(name, unitEnd)
+                    if (index >= 0) index to name else null
+                }
+                .sortedWith(compareBy<Pair<Int, String>> { it.first }.thenByDescending { it.second.length })
+                .firstOrNull()
+
+            if (riMatch != null) result += riMatch.second
+        }
+
+        // 기존 띄어쓰기 주소의 도로명 키워드 추출은 유지한다.
+        // 도로명 규칙은 법정구역 사전과 별개이므로 전체 주소의 기존 토큰을 그대로 검사한다.
+        if (matchedUnit.isNotBlank()) {
+            val originalUnitTokenIndex = spacedTokens.indexOfFirst { token ->
+                token.contains(matchedUnit)
+            }
+            if (originalUnitTokenIndex >= 0) {
+                spacedTokens.drop(originalUnitTokenIndex + 1).forEach { token ->
+                    if (token.endsWith("로") || token.endsWith("길")) result += token
+                }
             }
         }
+
         return result.distinct()
     }
 
