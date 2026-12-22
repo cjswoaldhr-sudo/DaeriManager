@@ -204,6 +204,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var activeCallDetectedAtElapsedMs = 0L
     // 하단 콜카드 감지 상태가 바뀔 때만 진단을 남겨 150ms 반복 루프의 로그 폭증을 막는다.
     private var lastLowerCardScanDiagnosticSignature = ""
+    private var lastEmptyCardScanDiagnosticAtElapsedMs = 0L
     // 상세화면 수락 버튼 탐색 및 클릭 구간별 처리시간 측정
     private var acceptSearchStartedAtElapsedMs = 0L
     private var acceptButtonFoundAtElapsedMs = 0L
@@ -1269,6 +1270,12 @@ class CallAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         cards: List<AccessibilityNodeInfo>
     ) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        if (cards.isEmpty() &&
+            nowElapsedMs - lastEmptyCardScanDiagnosticAtElapsedMs < 1000L
+        ) return
+        if (cards.isEmpty()) lastEmptyCardScanDiagnosticAtElapsedMs = nowElapsedMs
+
         val summaries = mutableListOf<String>()
         if (cards.isNotEmpty()) {
             cards.take(5).forEachIndexed { index, card ->
