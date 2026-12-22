@@ -125,7 +125,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingCallFingerprint = ""
     private var pendingCallInfo: CallInfo? = null
     private var pendingDetailFinalDecisionPassed = false
-    private val rejectedDetailVersions = mutableSetOf<String>()
+    private val rejectedDetailVersions = mutableListOf<CallInfo>()
     private var refreshGestureInProgress = false
     private var automationEnabled = false
 
@@ -1268,6 +1268,13 @@ class CallAccessibilityService : AccessibilityService() {
                 Log.i(TAG_ACTION, "[상세 처리시간 C] $decisionTimingMessage")
                 appendAutomationReport("DETAIL_DECISION_TIMING", pendingCallOrigin, pendingDetailDestination, pendingCallFare, finalInfo?.decision ?: "판정 실패", decisionTimingMessage, pendingCallFingerprint, actualOrigin = pendingActualOrigin, detailOrigin = pendingDetailOrigin, detailDestination = pendingDetailDestination)
                 if (finalInfo == null || !finalInfo.decision.startsWith("수락 후보")) {
+                    // 거절 버전은 목록의 오래된 값이 아니라 상세 화면에서 다시 읽은 값으로 저장한다.
+                    if (finalInfo != null) {
+                        pendingCallInfo = finalInfo
+                        pendingCallFare = finalInfo.fare
+                        pendingCallOrigin = finalInfo.origin
+                        pendingCallDestination = finalInfo.destination
+                    }
                     val reason = finalInfo?.decision ?: "상세 콜 정보 분석 실패"
                     Log.w(TAG_ACTION, "상세 2차 판정 탈락: $reason")
                     appendAutomationReport(
@@ -3273,11 +3280,13 @@ class CallAccessibilityService : AccessibilityService() {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
 
-        val hasFareValue = baseInfo != null ||
-            (if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items))
-        val hasDistanceValue = baseInfo != null ||
-            (if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items))
-        if (!hasFareValue || !hasDistanceValue) {
+        val hasFareValue = (if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items)) ||
+            (baseInfo?.fare != null)
+        val hasDistanceValue = (if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items)) ||
+            (baseInfo?.distance?.isNotBlank() == true)
+        // 목록 진입 단계는 목적지/제휴 등 진입 조건만 확인한다.
+        // 요금과 거리는 상세 화면에서 새로 읽어 최종 판정한다.
+        if (!entryOnly && (!hasFareValue || !hasDistanceValue)) {
             appendAutomationReport(
                 stage = "PARSE_INCOMPLETE",
                 origin = currentOrigin,
@@ -3310,10 +3319,12 @@ class CallAccessibilityService : AccessibilityService() {
         } else null
         val fareText = exactFareText ?: embeddedFareText
 
-        val fare = baseInfo?.fare ?: fareText
+        val parsedFare = fareText
             ?.replace(",", "")
             ?.replace("원", "")
+            ?.replace("P", "")
             ?.toIntOrNull()
+        val fare = parsedFare ?: baseInfo?.fare
 
         val exactDistance = items.map { it.text.trim() }.firstOrNull {
             Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(it)
@@ -3324,7 +3335,9 @@ class CallAccessibilityService : AccessibilityService() {
                     .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
             }
         } else null
-        val distance = baseInfo?.distance?.takeIf { it.isNotBlank() } ?: exactDistance ?: embeddedDistance.orEmpty()
+        val parsedDistance = exactDistance ?: embeddedDistance.orEmpty()
+        val distance = parsedDistance.takeIf { it.isNotBlank() }
+            ?: baseInfo?.distance.orEmpty()
 
         // 팝업의 '도착' 라벨 자체나 한 글자짜리 조각을 목적지로 오인하지 않는다.
         // 실제 목적지 값은 보통 도착 라벨 오른쪽 같은 행에 배치되므로 좌표 관계를 우선 사용한다.
@@ -3387,10 +3400,10 @@ class CallAccessibilityService : AccessibilityService() {
                 ?.let { normalizedItemText(it) }
                 .orEmpty()
         val destination = destinationOverride?.takeIf { it.isNotBlank() }
-            ?: baseInfo?.destination
-            ?: parsedDestination
+            ?: parsedDestination.takeIf { it.isNotBlank() }
+            ?: baseInfo?.destination.orEmpty()
 
-        val origin = baseInfo?.origin ?: currentOrigin
+        val origin = baseInfo?.origin?.takeIf { it.isNotBlank() } ?: currentOrigin
         val settings = decisionSettings
 
         val excludeAffiliate = settings.excludeAffiliate
@@ -3767,11 +3780,28 @@ class CallAccessibilityService : AccessibilityService() {
     // 콜 중복 확인
     // --------------------------------------------------
 
-    private fun detailDecisionVersionKey(info: CallInfo): String =
-        createFingerprint(info) + "|fare=" + (info.fare ?: -1)
+    /**
+     * 거절 이력은 콜의 동일성(요금 제외)과 거리 오차 허용치로 비교한다.
+     * 같은 출발/목적지·옵션이고 거리가 500m 이내이며 요금까지 같을 때만
+     * 이미 거절한 동일 버전으로 간주한다. 요금이 바뀌면 반드시 재상세 판정한다.
+     */
+    private fun isRejectedDetailVersion(info: CallInfo): Boolean {
+        fun normalize(value: String): String =
+            value.replace("\\u00A0", " ").filterNot { it.isWhitespace() }.trim()
 
-    private fun isRejectedDetailVersion(info: CallInfo): Boolean =
-        detailDecisionVersionKey(info) in rejectedDetailVersions
+        val currentDistanceKm = parseDistanceKm(info.distance) ?: return false
+        return rejectedDetailVersions.any { rejected ->
+            val rejectedDistanceKm = parseDistanceKm(rejected.distance)
+            rejected.fare == info.fare &&
+                normalize(rejected.origin) == normalize(info.origin) &&
+                normalize(rejected.destination) == normalize(info.destination) &&
+                rejected.isAffiliate == info.isAffiliate &&
+                rejected.hasWaypoint == info.hasWaypoint &&
+                rejected.isRecommendedFare == info.isRecommendedFare &&
+                rejectedDistanceKm != null &&
+                kotlin.math.abs(rejectedDistanceKm - currentDistanceKm) <= 0.5
+        }
+    }
 
     private fun createFingerprint(info: CallInfo): String {
         val origin = info.origin.replace(" ", "").trim()
