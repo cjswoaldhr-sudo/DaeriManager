@@ -3558,7 +3558,14 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         if (childCards.isEmpty()) {
-            result.add(node)
+            // 예약콜은 카드에 "57분 후"처럼 출발까지 남은 시간이 표시된다.
+            // 일반 콜의 운행 소요시간("11분")과 구분해 예약콜만 자동화 검사에서 제외한다.
+            val isReservationCall = items.any { item ->
+                Regex("\\d+\\s*분\\s*후").containsMatchIn(item.text)
+            }
+            if (!isReservationCall) {
+                result.add(node)
+            }
         } else {
             result.addAll(childCards)
         }
