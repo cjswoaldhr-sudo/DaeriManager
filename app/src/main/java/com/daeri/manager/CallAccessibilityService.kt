@@ -138,6 +138,11 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingSince = 0L
     private var pendingDetailAddressCaptured = false
     private var pendingDetailAddressAttempts = 0
+    // 상세 진입/주소 추출/2차 판정 구간별 성능 측정
+    private var pendingDetailEntryAtElapsedMs = 0L
+    private var pendingDetailAddressReadCostMs = 0L
+    private var pendingDetailAddressCapturedAtElapsedMs = 0L
+    private var pendingDetailDecisionCompletedAtElapsedMs = 0L
     private var pendingDetailOrigin = ""
     private var pendingDetailDestination = ""
     private var pendingActualOrigin = ""
@@ -1349,13 +1354,20 @@ class CallAccessibilityService : AccessibilityService() {
 
             if (!pendingDetailAddressCaptured) {
                 pendingDetailAddressAttempts++
+                val addressReadStartedAt = SystemClock.elapsedRealtime()
                 val detailOrigin = readDetailAddress(root, "출발")
                 val detailDestination = readDetailAddress(root, "도착")
+                pendingDetailAddressReadCostMs += (SystemClock.elapsedRealtime() - addressReadStartedAt).coerceAtLeast(0L)
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
 
                 if (pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
+                    pendingDetailAddressCapturedAtElapsedMs = SystemClock.elapsedRealtime()
+                    val entryToAddressMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailAddressCapturedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
+                    val addressTimingMessage = "상세 진입→주소 추출 완료=${entryToAddressMs}ms, 주소 읽기 함수 누적 실행=${pendingDetailAddressReadCostMs}ms, 시도=${pendingDetailAddressAttempts}회"
+                    Log.i(TAG_ACTION, "[상세 처리시간 A/B] $addressTimingMessage")
+                    appendAutomationReport("DETAIL_ADDRESS_TIMING", pendingCallOrigin, pendingCallDestination, pendingCallFare, "주소 추출 완료", addressTimingMessage, pendingCallFingerprint, actualOrigin = pendingActualOrigin, detailOrigin = pendingDetailOrigin, detailDestination = pendingDetailDestination)
                     appendAutomationReport(
                         stage = "DETAIL_ADDRESSES_CAPTURED",
                         origin = pendingCallOrigin,
@@ -1395,6 +1407,12 @@ class CallAccessibilityService : AccessibilityService() {
                     baseInfo = baseInfo,
                     destinationOverride = pendingDetailDestination
                 )
+                pendingDetailDecisionCompletedAtElapsedMs = SystemClock.elapsedRealtime()
+                val addressToDecisionMs = if (pendingDetailAddressCapturedAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailAddressCapturedAtElapsedMs).coerceAtLeast(0L) else -1L
+                val entryToDecisionMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
+                val decisionTimingMessage = "주소 추출 완료→2차 판정 완료=${addressToDecisionMs}ms, 상세 진입→2차 판정 완료=${entryToDecisionMs}ms"
+                Log.i(TAG_ACTION, "[상세 처리시간 C] $decisionTimingMessage")
+                appendAutomationReport("DETAIL_DECISION_TIMING", pendingCallOrigin, pendingDetailDestination, pendingCallFare, finalInfo?.decision ?: "판정 실패", decisionTimingMessage, pendingCallFingerprint, actualOrigin = pendingActualOrigin, detailOrigin = pendingDetailOrigin, detailDestination = pendingDetailDestination)
                 if (finalInfo == null || !finalInfo.decision.startsWith("수락 후보")) {
                     val reason = finalInfo?.decision ?: "상세 콜 정보 분석 실패"
                     Log.w(TAG_ACTION, "상세 2차 판정 탈락: $reason")
@@ -1681,6 +1699,10 @@ class CallAccessibilityService : AccessibilityService() {
             )
             pendingAutoAccept = true
             pendingSince = System.currentTimeMillis()
+            pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
+            pendingDetailAddressReadCostMs = 0L
+            pendingDetailAddressCapturedAtElapsedMs = 0L
+            pendingDetailDecisionCompletedAtElapsedMs = 0L
             pendingDetailAddressCaptured = false
             pendingDetailAddressAttempts = 0
             pendingDetailOrigin = ""
@@ -1941,6 +1963,10 @@ class CallAccessibilityService : AccessibilityService() {
                         info.decision, "상단 팝업 선택 클릭 성공, 대상=$clickTarget", fingerprint)
                     pendingAutoAccept = true
                     pendingSince = System.currentTimeMillis()
+                    pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
+                    pendingDetailAddressReadCostMs = 0L
+                    pendingDetailAddressCapturedAtElapsedMs = 0L
+                    pendingDetailDecisionCompletedAtElapsedMs = 0L
                     pendingDetailAddressCaptured = false
                     pendingDetailAddressAttempts = 0
                     pendingDetailOrigin = ""
@@ -2898,6 +2924,10 @@ class CallAccessibilityService : AccessibilityService() {
             if (clicked) {
                 pendingAutoAccept = true
                 pendingSince = System.currentTimeMillis()
+                pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
+                pendingDetailAddressReadCostMs = 0L
+                pendingDetailAddressCapturedAtElapsedMs = 0L
+                pendingDetailDecisionCompletedAtElapsedMs = 0L
                 pendingDetailAddressCaptured = false
                 pendingDetailAddressAttempts = 0
                 pendingDetailOrigin = ""
@@ -3025,6 +3055,10 @@ class CallAccessibilityService : AccessibilityService() {
 
             pendingAutoAccept = true
             pendingSince = System.currentTimeMillis()
+            pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
+            pendingDetailAddressReadCostMs = 0L
+            pendingDetailAddressCapturedAtElapsedMs = 0L
+            pendingDetailDecisionCompletedAtElapsedMs = 0L
             pendingDetailAddressCaptured = false
             pendingDetailAddressAttempts = 0
             pendingDetailOrigin = ""
