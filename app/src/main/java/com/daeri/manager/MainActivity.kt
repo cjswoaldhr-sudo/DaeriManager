@@ -363,6 +363,57 @@ class MainActivity : AppCompatActivity() {
     // 설정 내보내기
     // --------------------------------------------------
 
+    private fun connectCloudReports() {
+        val savedToken = preferences.getString("supabase_access_token", "").orEmpty()
+        if (savedToken.isBlank()) {
+            showCloudReportLoginDialog()
+            return
+        }
+
+        Thread {
+            val valid = SupabaseReportSync.ensureValidSession(this)
+            val sessionError = SupabaseReportSync.lastError
+            if (valid) {
+                val saved = try {
+                    JSONArray(preferences.getString("automationReports", "[]") ?: "[]")
+                } catch (_: Exception) { JSONArray() }
+                val uploaded = SupabaseReportSync.uploadHistorical(this, saved)
+                val syncError = SupabaseReportSync.lastError
+                runOnUiThread {
+                    if (uploaded >= 0) {
+                        val message = if (uploaded > 0)
+                            "클라우드 연결 완료\\n기존 보고서 ${uploaded}건 업로드 완료"
+                        else "클라우드 연결 완료\\n기존 보고서는 이미 동기화됐거나 기록이 없습니다."
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("클라우드 연결 실패")
+                            .setMessage(syncError.ifBlank { "보고서 연결에 실패했습니다." })
+                            .setPositiveButton("확인", null)
+                            .show()
+                    }
+                }
+            } else {
+                runOnUiThread {
+                    if (sessionError.contains("최초 1회") || sessionError.contains("다시 로그인")) {
+                        AlertDialog.Builder(this)
+                            .setTitle("최초 1회 로그인 필요")
+                            .setMessage(sessionError)
+                            .setPositiveButton("로그인") { _, _ -> showCloudReportLoginDialog() }
+                            .setNegativeButton("취소", null)
+                            .show()
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("클라우드 연결 실패")
+                            .setMessage(sessionError.ifBlank { "로그인 상태를 확인할 수 없습니다." })
+                            .setPositiveButton("확인", null)
+                            .show()
+                    }
+                }
+            }
+        }.start()
+    }
+
     private fun showCloudReportLoginDialog() {
         val email = EditText(this).apply { hint = "이메일"; inputType = 33 }
         val password = EditText(this).apply { hint = "비밀번호"; inputType = 129 }
@@ -999,7 +1050,7 @@ class MainActivity : AppCompatActivity() {
             text = "PC 보고서 연결"
             textSize = 13f
             minHeight = dp(44)
-            setOnClickListener { showCloudReportLoginDialog() }
+            setOnClickListener { connectCloudReports() }
         }
         (helpButton.parent as? ViewGroup)?.let { parent ->
             val index = parent.indexOfChild(reportsButton)
