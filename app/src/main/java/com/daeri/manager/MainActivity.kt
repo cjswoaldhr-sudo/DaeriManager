@@ -839,6 +839,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showBlacklistEditor() }
         }
 
+        val areaDictionaryButton = Button(this).apply {
+            text = "천안·아산 행정구역 사전 보기"
+            textSize = 12f
+            minHeight = dp(38)
+            setOnClickListener { showAdministrativeAreaDictionary() }
+        }
+
         (excludeAffiliate.parent as? ViewGroup)?.let { parent ->
             val index = parent.indexOfChild(excludeAffiliate)
 
@@ -884,6 +891,17 @@ class MainActivity : AppCompatActivity() {
                         dp(44)
                     ).apply {
                         topMargin = dp(4)
+                    }
+                )
+
+                parent.addView(
+                    areaDictionaryButton,
+                    index + 3,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(38)
+                    ).apply {
+                        topMargin = dp(3)
                     }
                 )
             }
@@ -3544,6 +3562,104 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         }
 
         dialog.show()
+    }
+
+
+    // 천안·아산 행정구역 사전 조회
+    private fun showAdministrativeAreaDictionary() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+        }
+        val searchInput = EditText(this).apply {
+            hint = "읍·면·동·리 이름 검색 (예: 석곡리)"
+            textSize = 14f
+            singleLine = true
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val summary = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        val scroll = ScrollView(this)
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listContainer)
+        container.addView(searchInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        ))
+        container.addView(summary)
+        container.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(440)
+        ))
+
+        fun render(query: String) {
+            listContainer.removeAllViews()
+            val q = query.trim().replace(" ", "")
+            val filtered = AdministrativeAreaDictionary.areas.filter { area ->
+                q.isBlank() || area.displayPath().replace(" ", "").contains(q, ignoreCase = true)
+            }
+            summary.text = "등록 항목 " + filtered.size + "개 / 전체 " +
+                AdministrativeAreaDictionary.areas.size + "개"
+
+            for ((city, cityAreas) in AdministrativeAreaDictionary.groupedDisplay()) {
+                val matches = cityAreas.filter { it in filtered }
+                if (matches.isEmpty()) continue
+                listContainer.addView(TextView(this).apply {
+                    text = city
+                    textSize = 16f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(Color.parseColor("#26374A"))
+                    setPadding(0, dp(12), 0, dp(6))
+                })
+                val grouped = matches.groupBy { area ->
+                    listOf(area.district, area.unit).filter { it.isNotBlank() }
+                        .joinToString(" ").ifBlank { city }
+                }
+                for ((parentName, areas) in grouped) {
+                    listContainer.addView(TextView(this).apply {
+                        text = parentName
+                        textSize = 13f
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setTextColor(Color.parseColor("#246BCE"))
+                        setPadding(dp(4), dp(7), 0, dp(3))
+                    })
+                    for (area in areas) {
+                        val name = listOf(area.unit, area.ri)
+                            .filter { it.isNotBlank() }.joinToString(" ")
+                        listContainer.addView(TextView(this).apply {
+                            text = "• " + name + " (" + area.kind + ")"
+                            textSize = 12f
+                            setTextColor(Color.DKGRAY)
+                            setPadding(dp(12), dp(3), 0, dp(3))
+                        })
+                    }
+                }
+            }
+            if (filtered.isEmpty()) {
+                listContainer.addView(TextView(this).apply {
+                    text = "검색 결과가 없습니다."
+                    textSize = 13f
+                    setPadding(0, dp(12), 0, dp(12))
+                })
+            }
+        }
+
+        render("")
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                render(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle("천안·아산 행정구역 사전")
+            .setView(container)
+            .setPositiveButton("닫기", null)
+            .show()
     }
 
     // --------------------------------------------------
