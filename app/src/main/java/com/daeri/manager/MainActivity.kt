@@ -3455,7 +3455,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             "그룹 이름 (예: 서북구 천안)", existing?.name ?: ""
         )
 
-        val separateLinesCheck = androidx.appcompat.widget.CheckBox(this).apply {
+        val separateLinesCheck = android.widget.CheckBox(this).apply {
             text = "목적지를 각각 별도 항목으로 추가 (금액도 각각 입력)"
             textSize = 13f
             setTextColor(Color.parseColor("#263238"))
