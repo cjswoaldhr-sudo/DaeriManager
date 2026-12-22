@@ -232,8 +232,6 @@ class CallAccessibilityService : AccessibilityService() {
     private var popupActionInProgress = false
     private var popupActionSince = 0L
     private var popupCloseGestureInProgress = false
-    // 상세 닫기 애니메이션이 끝나기 전에 목록을 다시 누르지 않도록 잠깐 대기한다.
-    private var detailCloseWaitUntilElapsedMs = 0L
 
     private fun resetScanState(reason: String) {
         if (scanPhase != null || scanCandidates.isNotEmpty()) {
@@ -485,10 +483,7 @@ class CallAccessibilityService : AccessibilityService() {
         // 콜카드 전체를 매 접근성 이벤트마다 별도로 재분석하던 구형 로그 경로 제거.
         // 실제 자동화 후보 분석은 automationTick() 한 곳에서만 수행한다.
 
-        // 상세 처리/닫기 전환 중에는 상단 팝업을 새 콜로 오인하지 않는다.
-        if (automationEnabled && !pendingAutoAccept && detailCloseWaitUntilElapsedMs <= 0L) {
-            inspectTopPopup(root, allowAction = true)
-        }
+        // 자동화 반복 루프에서 상단 팝업을 확인한다.
 
         if (automationEnabled && !automationScheduled) {
             automationScheduled = true
@@ -1280,14 +1275,6 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         updateCurrentOrigin(root)
-
-        if (detailCloseWaitUntilElapsedMs > 0L) {
-            if (SystemClock.elapsedRealtime() < detailCloseWaitUntilElapsedMs) {
-                scheduleNextTick()
-                return
-            }
-            detailCloseWaitUntilElapsedMs = 0L
-        }
 
         // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
@@ -2505,7 +2492,6 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailOrigin = ""
         pendingDetailDestination = ""
         pendingDetailFinalDecisionPassed = false
-        detailCloseWaitUntilElapsedMs = SystemClock.elapsedRealtime() + 650L
         pendingActualOrigin = ""
         pendingCallOrigin = ""
         pendingCallDestination = ""
