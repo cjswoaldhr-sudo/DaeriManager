@@ -70,11 +70,6 @@ class CallAccessibilityService : AccessibilityService() {
         val decision: String
     )
 
-    private data class SeenCall(
-        var fare: Int?,
-        val firstSeen: Long
-    )
-
     private data class LongDistanceRule(
         val origin: String,
         val destination: String,
@@ -121,8 +116,6 @@ class CallAccessibilityService : AccessibilityService() {
         RETURN
     }
 
-    private val seenCalls = mutableMapOf<String, SeenCall>()
-    private val trackingDuration = 5 * 60 * 1000L
     private val handler = Handler(Looper.getMainLooper())
 
     private var lastTreeDump = ""
@@ -271,7 +264,6 @@ class CallAccessibilityService : AccessibilityService() {
 
     private val settingsRefreshRunnable = Runnable {
         refreshDecisionSettings()
-        seenCalls.clear()
         lastOriginDistanceLog = ""
         lastOriginDistanceSettingsLog = ""
         lastRuleDiagnosticByCall.clear()
@@ -288,9 +280,8 @@ class CallAccessibilityService : AccessibilityService() {
             root.packageName?.toString() == TARGET_PACKAGE
         ) {
             updateCurrentOrigin(root)
-            processCallList(root)
 
-            Log.d(TAG_RESULT, "설정 변경 후 현재 콜카드 전체 재판정 완료")
+            Log.d(TAG_RESULT, "설정 변경 후 자동화 설정 갱신 완료")
         } else {
             Log.d(
                 TAG_RESULT,
@@ -426,7 +417,8 @@ class CallAccessibilityService : AccessibilityService() {
             createStopOverlay()
         }
 
-        updateStopOverlay()
+        // 접근성 이벤트마다 오버레이 UI를 post하면 메인 스레드 큐가 불필요하게 쌓인다.
+        // 버튼 상태는 자동화 토글/오버레이 생성 시점에만 갱신한다.
 
         if (event.packageName?.toString() != TARGET_PACKAGE) return
 
@@ -488,7 +480,8 @@ class CallAccessibilityService : AccessibilityService() {
             logButtonNodes(root)
         }
 
-        processCallList(root)
+        // 콜카드 전체를 매 접근성 이벤트마다 별도로 재분석하던 구형 로그 경로 제거.
+        // 실제 자동화 후보 분석은 automationTick() 한 곳에서만 수행한다.
 
         // 상세 처리/닫기 전환 중에는 상단 팝업을 새 콜로 오인하지 않는다.
         if (automationEnabled && !pendingAutoAccept && detailCloseWaitUntilElapsedMs <= 0L) {
@@ -1267,51 +1260,6 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     // --------------------------------------------------
-    // 콜 목록 처리 및 로그
-    // --------------------------------------------------
-
-    private fun processCallList(root: AccessibilityNodeInfo) {
-        val cards = mutableListOf<AccessibilityNodeInfo>()
-        findCallCards(root, cards)
-
-        val now = System.currentTimeMillis()
-        seenCalls.entries.removeAll {
-            now - it.value.firstSeen >= trackingDuration
-        }
-
-        val newResults = mutableListOf<String>()
-
-        cards.forEachIndexed { index, card ->
-            val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
-            val fingerprint = createFingerprint(info)
-            val previous = seenCalls[fingerprint]
-
-            val shouldProcess = when {
-                previous == null -> {
-                    seenCalls[fingerprint] = SeenCall(info.fare, now)
-                    true
-                }
-
-                previous.fare != info.fare -> {
-                    previous.fare = info.fare
-                    true
-                }
-
-                else -> false
-            }
-
-            if (shouldProcess) newResults.add(formatResult(info, index + 1))
-        }
-
-        if (newResults.isNotEmpty()) {
-            Log.d(TAG_RESULT, "========== 개별 콜 판정 시작 ==========")
-            Log.d(TAG_RESULT, "새로 판정할 콜 수: ${newResults.size}")
-            newResults.forEach { Log.d(TAG_RESULT, it) }
-            Log.d(TAG_RESULT, "========== 개별 콜 판정 종료 ==========")
-        }
-    }
-
-    // --------------------------------------------------
     // 자동화 반복 실행
     // --------------------------------------------------
 
@@ -1410,7 +1358,19 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailDecisionCompletedAtElapsedMs = SystemClock.elapsedRealtime()
                 val addressToDecisionMs = if (pendingDetailAddressCapturedAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailAddressCapturedAtElapsedMs).coerceAtLeast(0L) else -1L
                 val entryToDecisionMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
-                val decisionTimingMessage = "주소 추출 완료→2차 판정 완료=${addressToDecisionMs}ms, 상세 진입→2차 판정 완료=${entryToDecisionMs}ms"
+                val firstDetectedAt = callFirstDetectedAt[pendingCallFingerprint]
+                    ?: pendingDetailEntryAtElapsedMs
+                val detectionToFinalDecisionMs =
+                    (pendingDetailDecisionCompletedAtElapsedMs - firstDetectedAt).coerceAtLeast(0L)
+                val totalStartLabel = if (callFirstDetectedAt.containsKey(pendingCallFingerprint)) {
+                    "콜 최초 감지"
+                } else {
+                    "상세 진입"
+                }
+                val decisionTimingMessage =
+                    "${totalStartLabel}→2차 최종 판정 완료=${detectionToFinalDecisionMs}ms, " +
+                    "주소 추출 완료→2차 판정 완료=${addressToDecisionMs}ms, " +
+                    "상세 진입→2차 판정 완료=${entryToDecisionMs}ms"
                 Log.i(TAG_ACTION, "[상세 처리시간 C] $decisionTimingMessage")
                 appendAutomationReport("DETAIL_DECISION_TIMING", pendingCallOrigin, pendingDetailDestination, pendingCallFare, finalInfo?.decision ?: "판정 실패", decisionTimingMessage, pendingCallFingerprint, actualOrigin = pendingActualOrigin, detailOrigin = pendingDetailOrigin, detailDestination = pendingDetailDestination)
                 if (finalInfo == null || !finalInfo.decision.startsWith("수락 후보")) {
