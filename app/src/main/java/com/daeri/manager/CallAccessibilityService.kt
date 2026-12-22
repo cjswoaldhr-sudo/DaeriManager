@@ -163,10 +163,6 @@ class CallAccessibilityService : AccessibilityService() {
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
     private val automationSessionDecisionKeys = mutableSetOf<String>()
-    // 같은 자동화 세션에서 동일한 카드 원문은 다시 파싱/판정하지 않는다.
-    // 원문→판정 결과를 보관해 스크롤로 재등장한 카드도 기존 결과를 재사용한다.
-    private val lowerCardAnalysisCache = mutableMapOf<String, CallInfo?>()
-
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -217,7 +213,6 @@ class CallAccessibilityService : AccessibilityService() {
         lastOriginDistanceLog = ""
         lastOriginDistanceSettingsLog = ""
         lastRuleDiagnosticByCall.clear()
-        lowerCardAnalysisCache.clear()
 
         refreshCount = 0
         Log.d(TAG_RESULT, "설정 변경 감지: 기존 콜 전체 재판정 준비")
@@ -996,7 +991,6 @@ class CallAccessibilityService : AccessibilityService() {
             pendingAutoAccept = false
             pendingSince = 0L
             refreshGestureInProgress = false
-            lowerCardAnalysisCache.clear()
 
             Log.w(TAG_ACTION, "사용자가 긴급 정지를 실행했습니다.")
         } else {
@@ -2579,11 +2573,6 @@ class CallAccessibilityService : AccessibilityService() {
         )
     }
 
-    // 콜카드 분석은 매 스캔마다 현재 접근성 트리에서 새로 수행한다.
-    // 이전 텍스트/판정 캐시가 요금·거리 갱신 감지를 막지 않도록 결과 캐시를 사용하지 않는다.
-    private fun analyzeLowerCallCardOnce(card: AccessibilityNodeInfo): CallInfo? =
-        analyzeLowerCallCard(card)
-
 
     // --------------------------------------------------
     // 새로고침
@@ -3175,9 +3164,6 @@ class CallAccessibilityService : AccessibilityService() {
             // 상단 팝업과 하단 콜카드는 각각 별도 기록으로 보존한다.
             // 거리만 1km 이내로 달라진 경우에도 같은 출처의 콜은 중복으로 본다.
             if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
-                val parts = fingerprint.split("|")
-                val currentDistance = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
-                    .find(parts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
                 fun normalized(value: String): String =
                     value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\s,，]"""), "")
 
@@ -3195,7 +3181,7 @@ class CallAccessibilityService : AccessibilityService() {
                     saved.optString("fingerprint") == fingerprint
                 }
                 if (duplicate) {
-                    Log.d(TAG_RESULT, "동일 콜 판정보고서 중복 억제(상/하단 통합, 거리 1km 허용): ${origin} → ${destination}, ${fare ?: 0}원")
+                    Log.d(TAG_RESULT, "동일 콜 판정보고서 중복 억제(동일 판정·동일 정보): ${origin} → ${destination}, ${fare ?: 0}원")
                     return
                 }
             }
