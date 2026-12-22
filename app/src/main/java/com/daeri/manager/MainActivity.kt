@@ -1652,6 +1652,62 @@ class MainActivity : AppCompatActivity() {
                 detail.contains("발견유형=상단 팝업")
     }
 
+    /**
+     * 1차 상세 진입 판정과 상세 화면의 2차 최종 판정을 한 콜 보고서로 합친다.
+     * 원본 진단 로그는 변경하지 않고 화면 표시용 JSONObject만 합성한다.
+     */
+    private fun mergeTwoStageAutomationReports(items: List<JSONObject>): List<JSONObject> {
+        val merged = items.map { JSONObject(it.toString()) }.toMutableList()
+        val consumed = mutableSetOf<Int>()
+
+        fun normalize(value: String): String =
+            value.lowercase(java.util.Locale.ROOT).replace(Regex("""[\\s,，]"""), "")
+
+        for (secondIndex in merged.indices) {
+            if (secondIndex in consumed) continue
+            val second = merged[secondIndex]
+            val secondDecision = second.optString("decision")
+            if (secondDecision.contains("상세 확인")) continue
+
+            val secondDestination = normalize(second.optString("destination"))
+            if (secondDestination.isBlank()) continue
+            val secondFare = second.optInt("fare", -1)
+
+            val firstIndex = merged.indices
+                .filter { it != secondIndex && it !in consumed }
+                .filter { first ->
+                    val candidate = merged[first]
+                    val firstDecision = candidate.optString("decision")
+                    firstDecision.contains("수락 후보") &&
+                        firstDecision.contains("상세 확인") &&
+                        candidate.optInt("fare", -1) == secondFare &&
+                        kotlin.math.abs(second.optLong("time", 0L) - candidate.optLong("time", 0L)) <= 120_000L &&
+                        normalize(candidate.optString("destination")).let { firstDestination ->
+                            firstDestination.isNotBlank() &&
+                                (firstDestination == secondDestination ||
+                                    firstDestination.contains(secondDestination) ||
+                                    secondDestination.contains(firstDestination))
+                        }
+                }
+                .minByOrNull { first ->
+                    kotlin.math.abs(second.optLong("time", 0L) - merged[first].optLong("time", 0L))
+                } ?: continue
+
+            val first = merged[firstIndex]
+            first.put("secondStageDecision", secondDecision)
+            first.put("secondStageTime", second.optLong("time", 0L))
+            if (second.optString("detailDestination").isNotBlank()) {
+                first.put("detailDestination", second.optString("detailDestination"))
+            }
+            if (second.optString("detailOrigin").isNotBlank()) {
+                first.put("detailOrigin", second.optString("detailOrigin"))
+            }
+            consumed.add(secondIndex)
+        }
+
+        return merged.filterIndexed { index, _ -> index !in consumed }
+    }
+
     private fun uniqueAutomationReports(items: List<JSONObject>): List<JSONObject> {
         val unique = mutableListOf<JSONObject>()
         items.forEach { item ->
@@ -1948,9 +2004,11 @@ class MainActivity : AppCompatActivity() {
 
         val allReportItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
         val visibleReports = uniqueAutomationReports(
-            allReportItems
-                .filter { isUserFacingAutomationReport(it) }
-                .map { enrichAutomationReport(it, allReportItems) }
+            mergeTwoStageAutomationReports(
+                allReportItems
+                    .filter { isUserFacingAutomationReport(it) }
+                    .map { enrichAutomationReport(it, allReportItems) }
+            )
         )
         if (visibleReports.isEmpty()) {
             AlertDialog.Builder(this)
@@ -2007,6 +2065,10 @@ class MainActivity : AppCompatActivity() {
 
             val decision = item.optString("decision").ifBlank { "판정 내용 없음" }
             val detailLines = mutableListOf<String>()
+            if (item.optString("secondStageDecision").isNotBlank()) {
+                detailLines.add("1차 상세 진입 판정: $decision")
+                detailLines.add("2차 최종 판정: ${item.optString("secondStageDecision")}")
+            }
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
             if (values.containsKey("제휴")) detailLines.add("제휴콜: ${yesNo("제휴")}")
             if (values.containsKey("경유")) detailLines.add("경유: ${yesNo("경유")}")
