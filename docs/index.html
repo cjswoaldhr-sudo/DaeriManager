@@ -131,7 +131,8 @@ function enrichPcReport(item,all){
  return out;
 }
 function renderDetail(detail,item){
- const raw=String(detail||'').trim();
+ // 모바일과 동일하게 1차 상세와 2차 최종 판정의 원본 상세를 함께 표시한다.
+ const raw=[detail,item.secondStageDetail].filter(v=>String(v||'').trim()).join(';').trim();
  const values={};
  const pattern=/(?:^|[;,])\s*([^=;,]+?)\s*=\s*([^;,]*)/g;
  let match;
@@ -148,7 +149,12 @@ function renderDetail(detail,item){
  };
  const rows=[];
  if(item.secondStageDecision)rows.push(['2차 최종 판정',item.secondStageDecision]);
- rows.push(['콜 발견',item.source||'확인 불가']);
+ const reportSource=item.source||(
+  String(item.stage||'').startsWith('POPUP_')?'상단 팝업':
+  (raw.includes('선택출처=상단 팝업')||raw.includes('발견유형=상단 팝업'))?'상단 팝업':
+  (raw.includes('선택출처=하단 목록')||raw.includes('출처=하단 목록'))?'하단 콜카드':'출처 미기록'
+ );
+ rows.push(['콜 발견',reportSource]);
  if(Object.prototype.hasOwnProperty.call(values,'제휴'))rows.push(['제휴콜',yesNo('제휴')]);
  if(Object.prototype.hasOwnProperty.call(values,'경유'))rows.push(['경유',yesNo('경유')]);
  if(Object.prototype.hasOwnProperty.call(values,'추천가'))rows.push(['추천 요금',yesNo('추천가')]);
