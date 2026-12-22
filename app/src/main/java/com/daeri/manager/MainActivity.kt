@@ -100,7 +100,8 @@ class MainActivity : AppCompatActivity() {
 
     private data class DestinationPreset(
         var name: String,
-        var destinations: MutableList<String>
+        var destinations: MutableList<String>,
+        var separateLines: Boolean = false
     )
 
     private val groups = mutableListOf<GroupViews>()
@@ -3307,7 +3308,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                 }
 
                 if (name.isNotBlank() && destinations.isNotEmpty()) {
-                    result.add(DestinationPreset(name, destinations))
+                    result.add(
+                        DestinationPreset(
+                            name,
+                            destinations,
+                            item.optBoolean("separateLines", false)
+                        )
+                    )
                 }
             }
         } catch (e: Exception) {
@@ -3327,6 +3334,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             array.put(JSONObject().apply {
                 put("name", preset.name)
                 put("destinations", destinations)
+                put("separateLines", preset.separateLines)
             })
         }
 
@@ -3347,35 +3355,61 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         } else {
             builder.setItems(presets.map { it.name }.toTypedArray()) { _, which ->
                 val selected = presets[which]
-
-                // 그룹 안의 단어들을 쉼표로 묶어 한 줄로 불러옴 (금액은 한 번만 입력)
-                val joined = selected.destinations
+                val destinations = selected.destinations
                     .map { it.trim() }
                     .filter { it.isNotBlank() }
-                    .joinToString(", ")
 
-                val normalizedJoined = joined.replace(" ", "")
+                if (selected.separateLines) {
+                    var addedCount = 0
+                    destinations.forEach { destination ->
+                        val normalized = destination.replace(" ", "")
+                        val alreadyAdded = group.destinations.any {
+                            it.destination.text.toString()
+                                .replace(" ", "").trim() == normalized
+                        }
+                        if (!alreadyAdded) {
+                            addDestination(group, destination, "")
+                            addedCount++
+                        }
+                    }
 
-                val alreadyAdded = group.destinations.any {
-                    it.destination.text.toString()
-                        .replace(" ", "").trim() == normalizedJoined
-                }
-
-                if (joined.isBlank() || alreadyAdded) {
-                    Toast.makeText(
-                        this,
-                        "이미 등록된 목적지입니다.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (addedCount > 0) {
+                        saveTextSettings()
+                        Toast.makeText(
+                            this,
+                            "${selected.name}: ${addedCount}개를 각각 추가했습니다. 금액을 각각 입력하세요.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            this,
+                            "그룹의 목적지가 모두 이미 등록되어 있습니다.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 } else {
-                    addDestination(group, joined, "")
-                    saveTextSettings()
+                    val joined = destinations.joinToString(", ")
+                    val normalizedJoined = joined.replace(" ", "")
+                    val alreadyAdded = group.destinations.any {
+                        it.destination.text.toString()
+                            .replace(" ", "").trim() == normalizedJoined
+                    }
 
-                    Toast.makeText(
-                        this,
-                        "${selected.name}: 한 줄로 추가 완료. 금액을 입력하세요.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    if (joined.isBlank() || alreadyAdded) {
+                        Toast.makeText(
+                            this,
+                            "이미 등록된 목적지입니다.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        addDestination(group, joined, "")
+                        saveTextSettings()
+                        Toast.makeText(
+                            this,
+                            "${selected.name}: 한 줄로 추가 완료. 금액을 입력하세요.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         }
@@ -3420,6 +3454,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         val nameInput = createInput(
             "그룹 이름 (예: 서북구 천안)", existing?.name ?: ""
         )
+
+        val separateLinesCheck = androidx.appcompat.widget.CheckBox(this).apply {
+            text = "목적지를 각각 별도 항목으로 추가 (금액도 각각 입력)"
+            textSize = 13f
+            setTextColor(Color.parseColor("#263238"))
+            isChecked = existing?.separateLines ?: false
+        }
 
         val destinationsInput = EditText(this).apply {
             hint = "목적지를 입력하세요.\n쉼표 또는 줄바꿈으로 구분하면 됩니다."
@@ -3472,6 +3513,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(150)
                 )
             )
+
+            addView(separateLinesCheck, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+            })
         }
 
         val builder = AlertDialog.Builder(this)
@@ -3515,7 +3563,8 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
                 val newPreset = DestinationPreset(
                     name,
-                    destinations.toMutableList()
+                    destinations.toMutableList(),
+                    separateLinesCheck.isChecked
                 )
 
                 if (editing) {
