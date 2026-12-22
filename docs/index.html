@@ -6,7 +6,36 @@
 <section id="dashboard" class="hidden"><div class="top"><div><h2>자동화 판정보고서</h2><p class="muted">새 기록은 15초마다 자동 갱신됩니다.</p></div><button id="refresh">새로고침</button></div><div class="stats"><div class="stat">전체 기록<div class="num" id="total">0</div></div><div class="stat">수락 후보<div class="num" id="accepted">0</div></div><div class="stat">제외<div class="num" id="rejected">0</div></div></div><div id="reports" class="reports"></div></section></main>
 <script>
 const URL='https://ntpcxiilwsxwbfcnrmcd.supabase.co';const $=id=>document.getElementById(id);let db=null;
-function init(){const k=localStorage.getItem('sbkey');if(!window.supabase||!window.supabase.createClient){$('setup').classList.remove('hidden');$('login').classList.add('hidden');$('setupMessage').textContent='연결 라이브러리를 불러오지 못했습니다. 페이지를 새로고침하거나 잠시 후 다시 시도해 주세요.';return;}$('setup').classList.toggle('hidden',!!k);if(k){try{db=window.supabase.createClient(URL,k);$('login').classList.remove('hidden');$('setupMessage').textContent='';db.auth.getSession().then(({data})=>show(data.session)).catch(e=>{$('message').textContent=e.message;});db.auth.onAuthStateChange((_e,s)=>{if(s)show(s)});}catch(e){$('setup').classList.remove('hidden');$('login').classList.add('hidden');$('setupMessage').textContent='연결 초기화 오류: '+e.message;}}}
+function init(){
+ const k=localStorage.getItem('sbkey');
+ $('setup').classList.toggle('hidden',!!k);
+ $('login').classList.toggle('hidden',!k);
+ $('dashboard').classList.add('hidden');
+ if(!k){$('setupMessage').textContent='';return;}
+ if(!window.supabase||!window.supabase.createClient){
+  $('setup').classList.remove('hidden');
+  $('login').classList.add('hidden');
+  $('setupMessage').textContent='Supabase 라이브러리를 불러오지 못했습니다. 인터넷 연결 또는 브라우저 차단 여부를 확인해 주세요.';
+  return;
+ }
+ try{
+  db=window.supabase.createClient('https://ntpcxiilwsxwbfcnrmcd.supabase.co',k);
+  $('setupMessage').textContent='';
+  db.auth.getSession().then(({data,error})=>{
+   if(error) throw error;
+   show(data.session);
+  }).catch(e=>{
+   $('login').classList.remove('hidden');
+   $('dashboard').classList.add('hidden');
+   $('message').textContent='연결 확인 오류: '+(e.message||e);
+  });
+  db.auth.onAuthStateChange((_event,session)=>show(session));
+ }catch(e){
+  $('setup').classList.remove('hidden');
+  $('login').classList.remove('hidden');
+  $('setupMessage').textContent='초기화 오류: '+(e.message||e);
+ }
+}
 function show(s){$('login').classList.toggle('hidden',!!s);$('dashboard').classList.toggle('hidden',!s);$('logout').classList.toggle('hidden',!s);if(s)load();}
 $('savekey').onclick=()=>{const k=$('key').value.trim();if(!k.startsWith('sb_publishable_')){alert('Publishable key를 확인해 주세요.');return;}localStorage.setItem('sbkey',k);init();};
 $('signin').onclick=async()=>{const {data,error}=await db.auth.signInWithPassword({email:$('email').value,password:$('password').value});$('message').textContent=error?error.message:'';if(data.session)show(data.session);};
