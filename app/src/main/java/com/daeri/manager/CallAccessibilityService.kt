@@ -2459,6 +2459,28 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
+        val detailClosedAtElapsedMs = SystemClock.elapsedRealtime()
+        val decisionToCloseMs = if (pendingDetailDecisionCompletedAtElapsedMs > 0L) {
+            (detailClosedAtElapsedMs - pendingDetailDecisionCompletedAtElapsedMs).coerceAtLeast(0L)
+        } else -1L
+        val entryToCloseMs = if (pendingDetailEntryAtElapsedMs > 0L) {
+            (detailClosedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L)
+        } else -1L
+        val closeTimingMessage = "2차 판정 완료→닫기 클릭=${decisionToCloseMs}ms, " +
+            "상세 진입→닫기 클릭=${entryToCloseMs}ms, 닫기방식=$closeMethod"
+        Log.i(TAG_ACTION, "[상세 처리시간 D/전체] $closeTimingMessage")
+        appendAutomationReport(
+            stage = "DETAIL_CLOSE_TIMING",
+            origin = pendingCallOrigin,
+            destination = pendingDetailDestination,
+            fare = pendingCallFare,
+            decision = reason,
+            detail = closeTimingMessage,
+            fingerprint = pendingCallFingerprint,
+            actualOrigin = pendingActualOrigin,
+            detailOrigin = pendingDetailOrigin,
+            detailDestination = pendingDetailDestination
+        )
         if (info != null) {
             if (rememberRejected) {
                 if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
