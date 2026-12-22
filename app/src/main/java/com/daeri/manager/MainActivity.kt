@@ -3598,14 +3598,16 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             listContainer.removeAllViews()
             val q = query.trim().replace(" ", "")
             val filtered = AdministrativeAreaDictionary.areas.filter { area ->
-                q.isBlank() || area.displayPath().replace(" ", "").contains(q, ignoreCase = true)
+                area.kind != "시" && area.kind != "구" &&
+                    (q.isBlank() || area.displayPath().replace(" ", "").contains(q, ignoreCase = true))
             }
-            summary.text = "등록 항목 " + filtered.size + "개 / 전체 " +
-                AdministrativeAreaDictionary.areas.size + "개"
+            summary.text = "검색 결과 " + filtered.size + "개 / 전체 " +
+                AdministrativeAreaDictionary.areas.count { it.kind != "시" && it.kind != "구" } + "개"
 
-            for ((city, cityAreas) in AdministrativeAreaDictionary.groupedDisplay()) {
-                val matches = cityAreas.filter { it in filtered && it.kind != "시" && it.kind != "구" }
-                if (matches.isEmpty()) continue
+            for (city in listOf("천안시", "아산시")) {
+                val cityMatches = filtered.filter { it.city == city }
+                if (cityMatches.isEmpty()) continue
+
                 listContainer.addView(TextView(this).apply {
                     text = city
                     textSize = 16f
@@ -3613,28 +3615,18 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                     setTextColor(Color.parseColor("#26374A"))
                     setPadding(0, dp(12), 0, dp(6))
                 })
-                val grouped = matches.groupBy { area ->
-                    listOf(area.district, area.unit).filter { it.isNotBlank() }
-                        .joinToString(" ").ifBlank { city }
-                }
-                for ((parentName, areas) in grouped) {
+
+                for (area in cityMatches) {
+                    val parent = listOf(area.district, area.unit)
+                        .filter { it.isNotBlank() }.joinToString(" ")
+                    val entryName = if (area.ri.isNotBlank()) area.ri else area.unit
                     listContainer.addView(TextView(this).apply {
-                        text = parentName
+                        text = "• " + (if (parent.isNotBlank()) "$parent  →  " else "") +
+                            entryName + "  [" + area.kind + "]"
                         textSize = 13f
-                        setTypeface(null, android.graphics.Typeface.BOLD)
-                        setTextColor(Color.parseColor("#246BCE"))
-                        setPadding(dp(4), dp(7), 0, dp(3))
+                        setTextColor(Color.DKGRAY)
+                        setPadding(dp(8), dp(5), 0, dp(5))
                     })
-                    for (area in areas) {
-                        val name = listOf(area.unit, area.ri)
-                            .filter { it.isNotBlank() }.joinToString(" ")
-                        listContainer.addView(TextView(this).apply {
-                            text = "• " + name + " (" + area.kind + ")"
-                            textSize = 12f
-                            setTextColor(Color.DKGRAY)
-                            setPadding(dp(12), dp(3), 0, dp(3))
-                        })
-                    }
                 }
             }
             if (filtered.isEmpty()) {
