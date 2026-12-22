@@ -1551,7 +1551,7 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         val detail = item.optString("detail")
-        val isAffiliate = Regex("""(?:^|[;,])\\s*제휴\\s*=\\s*true(?:[;,]|$)""")
+        val isAffiliate = Regex("""(?:^|[;,])\s*제휴\s*=\s*true(?:[;,]|$)""")
             .containsMatchIn(detail) || item.optString("decision").contains("제외: 제휴 콜")
         val excludeAffiliate = preferences.getBoolean("excludeAffiliate", true)
         return !(excludeAffiliate && isAffiliate)
