@@ -1566,24 +1566,33 @@ class MainActivity : AppCompatActivity() {
         allReports: List<JSONObject>
     ): JSONObject {
         val enriched = JSONObject(item.toString())
-        fun matchingStage(stage: String): JSONObject? =
-            allReports.asSequence()
+        fun matchingStage(stage: String): JSONObject? {
+            val itemFingerprint = item.optString("fingerprint")
+            val itemFare = item.optInt("fare", -1)
+            val itemOrigin = item.optString("origin").trim().replace(" ", "")
+            val itemDestination = item.optString("destination").trim().replace(" ", "")
+            return allReports.asSequence()
                 .filter { it.optString("stage") == stage }
-                .filter {
-                    val savedFingerprint = it.optString("fingerprint")
-                    val itemFingerprint = item.optString("fingerprint")
-                    if (savedFingerprint.isNotBlank() && itemFingerprint.isNotBlank()) {
-                        savedFingerprint == itemFingerprint
-                    } else {
-                        it.optString("destination") == item.optString("destination") &&
-                            it.optInt("fare", -1) == item.optInt("fare", -1)
-                    }
+                .filter { kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) <= 60_000L }
+                .filter { it.optInt("fare", -1) == itemFare }
+                .map { candidate ->
+                    val savedFingerprint = candidate.optString("fingerprint")
+                    val exactFingerprint = savedFingerprint.isNotBlank() &&
+                        itemFingerprint.isNotBlank() && savedFingerprint == itemFingerprint
+                    val sameDestination = candidate.optString("destination").trim()
+                        .replace(" ", "") == itemDestination && itemDestination.isNotBlank()
+                    val sameOrigin = candidate.optString("origin").trim()
+                        .replace(" ", "") == itemOrigin && itemOrigin.isNotBlank()
+                    Triple(candidate, exactFingerprint, sameDestination || sameOrigin)
                 }
-                .filter { it.optInt("fare", -1) == item.optInt("fare", -1) }
-                .filter {
-                    kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) <= 60_000L
-                }
-                .minByOrNull { kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) }
+                .filter { it.second || it.third }
+                .minByOrNull { (candidate, exactFingerprint, sameRoute) ->
+                    val fingerprintPenalty = if (exactFingerprint) 0L else 1_000_000L
+                    val routePenalty = if (sameRoute) 0L else 1_000_000L
+                    fingerprintPenalty + routePenalty +
+                        kotlin.math.abs(candidate.optLong("time", 0L) - item.optLong("time", 0L))
+                }?.first
+        }
 
         val address = matchingStage("DETAIL_ADDRESSES_CAPTURED")
         if (address != null) {
