@@ -363,6 +363,31 @@ class MainActivity : AppCompatActivity() {
     // 설정 내보내기
     // --------------------------------------------------
 
+    private fun showCloudReportLoginDialog() {
+        val email = EditText(this).apply { hint = "이메일"; inputType = 33 }
+        val password = EditText(this).apply { hint = "비밀번호"; inputType = 129 }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(email); addView(password)
+        }
+        AlertDialog.Builder(this).setTitle("PC 보고서 연결")
+            .setMessage("PC에서도 사용할 이메일과 비밀번호를 입력하세요.")
+            .setView(box)
+            .setPositiveButton("로그인") { _, _ ->
+                Thread {
+                    val ok = SupabaseReportSync.signIn(this, email.text.toString().trim(), password.text.toString())
+                    runOnUiThread { Toast.makeText(this, if (ok) "클라우드 연결 완료" else "로그인 실패: 계정 정보를 확인해 주세요.", Toast.LENGTH_LONG).show() }
+                }.start()
+            }
+            .setNeutralButton("새 계정 만들기") { _, _ ->
+                Thread {
+                    val ok = SupabaseReportSync.signUp(this, email.text.toString().trim(), password.text.toString())
+                    runOnUiThread { Toast.makeText(this, if (ok) "계정 생성 및 연결 완료" else "계정 생성 실패. 이메일 확인 설정을 확인해 주세요.", Toast.LENGTH_LONG).show() }
+                }.start()
+            }.setNegativeButton("취소", null).show()
+    }
+
     private fun createSettingsJson(): JSONObject {
         saveTextSettings()
 
@@ -941,6 +966,19 @@ class MainActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
                 ))
             }
+        }
+
+        val cloudButton = Button(this).apply {
+            text = "PC 보고서 연결"
+            textSize = 13f
+            minHeight = dp(44)
+            setOnClickListener { showCloudReportLoginDialog() }
+        }
+        (helpButton.parent as? ViewGroup)?.let { parent ->
+            val index = parent.indexOfChild(reportsButton)
+            if (index >= 0) parent.addView(cloudButton, index + 1, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+            ))
         }
 
         excludeAffiliate.setOnCheckedChangeListener { _, isChecked ->
