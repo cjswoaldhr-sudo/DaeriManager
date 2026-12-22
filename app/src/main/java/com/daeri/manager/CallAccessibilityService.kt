@@ -1380,12 +1380,10 @@ class CallAccessibilityService : AccessibilityService() {
         val candidates = mutableListOf<AutomationCandidate>()
 
         cards.forEach { card ->
-            val signature = lowerCardContentSignature(card)
-            if (signature.isNotBlank() && lowerCardAnalysisCache.containsKey(signature)) {
-                return@forEach
-            }
+            // 같은 카드라도 매 스캔마다 현재 접근성 트리의 값을 다시 읽는다.
+            // 콜 정보가 갱신됐는데 이전 캐시 결과 때문에 재분석을 건너뛰는 일을 방지한다.
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCardOnce(card) ?: return@forEach
+            val info = analyzeLowerCallCard(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
 
             // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
@@ -2581,33 +2579,10 @@ class CallAccessibilityService : AccessibilityService() {
         )
     }
 
-    // 카드의 표시 텍스트와 현재 출발지로 세션 내 캐시 키를 만든다.
-    // 같은 카드가 스크롤 후 다시 나타나면 저장된 1차 판정 결과를 재사용한다.
-    private fun lowerCardContentSignature(card: AccessibilityNodeInfo): String {
-        val items = mutableListOf<TextItem>()
-        collectTextItems(card, items)
-        val content = items.joinToString("#") {
-            it.text.replace("\\s+".toRegex(), " ").trim()
-        }
-        if (content.isBlank()) return ""
-        return currentOrigin.replace(" ", "").trim() + "|" + content
-    }
-
-    private fun analyzeLowerCallCardOnce(card: AccessibilityNodeInfo): CallInfo? {
-        val signature = lowerCardContentSignature(card)
-        if (signature.isBlank()) return analyzeLowerCallCard(card)
-
-        if (lowerCardAnalysisCache.containsKey(signature)) {
-            return lowerCardAnalysisCache[signature]
-        }
-
-        val info = analyzeLowerCallCard(card)
-        if (lowerCardAnalysisCache.size >= 3000) {
-            lowerCardAnalysisCache.clear()
-        }
-        lowerCardAnalysisCache[signature] = info
-        return info
-    }
+    // 콜카드 분석은 매 스캔마다 현재 접근성 트리에서 새로 수행한다.
+    // 이전 텍스트/판정 캐시가 요금·거리 갱신 감지를 막지 않도록 결과 캐시를 사용하지 않는다.
+    private fun analyzeLowerCallCardOnce(card: AccessibilityNodeInfo): CallInfo? =
+        analyzeLowerCallCard(card)
 
 
     // --------------------------------------------------
@@ -3215,15 +3190,9 @@ class CallAccessibilityService : AccessibilityService() {
                     // origin은 콜 픽업 주소가 아니라 화면의 '내 위치'라 이동 중 바뀔 수 있다.
                     if (normalized(saved.optString("destination")) != normalized(destination)) return@any false
                     if (saved.optInt("fare", -1) != (fare ?: -1)) return@any false
-
-                    val savedParts = saved.optString("fingerprint").split("|")
-                    val savedDistance = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
-                        .find(savedParts.lastOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toDoubleOrNull()
-                    if (currentDistance != null && savedDistance != null) {
-                        kotlin.math.abs(currentDistance - savedDistance) <= 1.0
-                    } else {
-                        saved.optString("fingerprint") == fingerprint
-                    }
+                    // 거리 변화나 최종 판정 변화가 있는 갱신 기록은 중복으로 취급하지 않는다.
+                    if (saved.optString("decision") != decision) return@any false
+                    saved.optString("fingerprint") == fingerprint
                 }
                 if (duplicate) {
                     Log.d(TAG_RESULT, "동일 콜 판정보고서 중복 억제(상/하단 통합, 거리 1km 허용): ${origin} → ${destination}, ${fare ?: 0}원")
