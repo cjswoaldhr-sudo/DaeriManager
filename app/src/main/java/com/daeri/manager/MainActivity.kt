@@ -2121,7 +2121,6 @@ class MainActivity : AppCompatActivity() {
             val decision = item.optString("secondStageDecision").ifBlank { firstStageDecision }
             val detailLines = mutableListOf<String>()
             if (item.optString("secondStageDecision").isNotBlank()) {
-                detailLines.add("1차 상세 진입 판정: $firstStageDecision")
                 detailLines.add("2차 최종 판정: ${item.optString("secondStageDecision")}")
             }
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
@@ -2172,7 +2171,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             if (value("허용거리").isNotBlank()) detailLines.add("허용 거리: ${value("허용거리")}")
-            if (value("실제거리").isNotBlank()) detailLines.add("실제 거리: ${value("실제거리")}")
+            val actualDistance = value("실제거리").trim()
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -2220,13 +2219,18 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
-            addReportText("▶ 실제 출발지  $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
-            addReportText("▶ 출발지  ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
+            addReportText("실제출발지 : $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
+            addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
             if (destination.isNotBlank()) {
-                addReportText("▶ 목적지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
+                val destinationLine = if (actualDistance.isNotBlank()) {
+                    "목   적   지 : $destination ($actualDistance)"
+                } else {
+                    "목   적   지 : $destination"
+                }
+                addReportText(destinationLine, 0xFF2878D0.toInt(), 13f, true, 4)
             }
             if (detailDestination.isNotBlank()) {
-                addReportText("▶ 상세 목적지  $detailDestination", 0xFF2878D0.toInt(), 13f, true, 4)
+                addReportText("상세목적지 : $detailDestination", 0xFF2878D0.toInt(), 13f, true, 4)
             }
 
             val decisionColor = when {
