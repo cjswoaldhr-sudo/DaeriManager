@@ -4217,6 +4217,95 @@ class CallAccessibilityService : AccessibilityService() {
                 .filter { it.isNotBlank() }
         }
 
+        // 천안·아산 주소의 행정구역 요소만 추출한다.
+        // 건물명은 이 목록에 넣지 않으므로 '아산탕정대광로제비앙아파트'의 '아산'은
+        // 기본그룹 행정구역 매칭에 영향을 주지 않는다.
+        fun administrativeDestinationKeywords(value: String): List<String> {
+            val parts = value
+                .replace('\\u00A0', ' ')
+                .trim()
+                .split(Regex("""\\s+"""))
+                .filter { it.isNotBlank() }
+            if (parts.isEmpty()) return emptyList()
+
+            val compact = parts.map { normalizeBlacklistText(it) }
+            val cityIndex = compact.indexOfFirst {
+                it == "천안" || it == "천안시" || it == "아산" || it == "아산시"
+            }
+            if (cityIndex < 0) return emptyList()
+
+            val city = compact[cityIndex]
+            val isCheonan = city.startsWith("천안")
+            val result = mutableListOf<String>()
+
+            if (isCheonan) {
+                result += listOf("천안", "천안시")
+            } else {
+                result += listOf("아산", "아산시")
+            }
+
+            var nextIndex = cityIndex + 1
+            if (isCheonan && nextIndex < compact.size &&
+                (compact[nextIndex] == "서북구" || compact[nextIndex] == "동남구")
+            ) {
+                result += compact[nextIndex]
+                nextIndex++
+            }
+
+            val localUnits = if (isCheonan) {
+                setOf(
+                    "성환읍", "성거읍", "직산읍", "목천읍",
+                    "입장면", "풍세면", "광덕면", "북면", "성남면", "수신면",
+                    "병천면", "동면",
+                    "중앙동", "문성동", "원성1동", "원성2동",
+                    "성정1동", "성정2동", "봉명동", "쌍용1동", "쌍용2동", "쌍용3동",
+                    "백석동", "불당1동", "불당2동", "일봉동", "신방동", "청룡동",
+                    "신안동", "부성1동", "부성2동",
+                    "쌍용동", "불당동", "두정동", "성정동", "차암동", "업성동",
+                    "성성동", "백석동", "신당동", "부대동", "직산읍", "성거읍",
+                    "청당동", "청수동", "구성동", "원성동", "다가동", "봉명동",
+                    "신방동", "용곡동", "일봉동", "삼룡동", "구룡동", "청룡동",
+                    "안서동", "유량동", "문화동", "대흥동", "오룡동", "영성동",
+                    "사직동", "성황동"
+                )
+            } else {
+                setOf(
+                    "염치읍", "배방읍", "송악면", "탕정면", "음봉면", "둔포면",
+                    "영인면", "인주면", "선장면", "도고면", "신창면",
+                    "온양1동", "온양2동", "온양3동", "온양4동", "온양5동", "온양6동",
+                    "온천동", "모종동", "권곡동", "용화동", "풍기동", "배미동",
+                    "실옥동", "방축동", "득산동", "점양동", "읍내동", "좌부동",
+                    "장존동", "법곡동", "신인동", "초사동", "남동", "기산동", "신동"
+                )
+            }
+
+            val localIndex = (nextIndex until compact.size).firstOrNull {
+                compact[it] in localUnits
+            }
+            if (localIndex != null) {
+                result += compact[localIndex]
+                // 읍·면 안에 주소에 명시된 리 또는 도로명이 있으면 개별 요소로 인식한다.
+                // 아파트명은 '아파트' 등 건물 표기로 끝나므로 이 단계에서 행정구역으로 취급하지 않는다.
+                for (part in compact.drop(localIndex + 1)) {
+                    if (part.endsWith("리") || part.endsWith("로") || part.endsWith("길")) {
+                        result += part
+                    }
+                }
+            } else {
+                // 시·구 다음에 바로 도로명/리 주소가 오는 형태도 처리한다.
+                for (part in compact.drop(nextIndex)) {
+                    if (part.endsWith("리") || part.endsWith("로") || part.endsWith("길")) {
+                        result += part
+                    }
+                }
+            }
+
+            return result.distinct()
+        }
+
+        val administrativeDestinationParts =
+            administrativeDestinationKeywords(destination)
+
         // 1차에서는 블랙리스트와 제휴콜 제외만 적용한다.
         // 그 외 일반 콜은 목적지 그룹/금액/거리와 관계없이 모두 상세페이지로 진입시킨다.
         // 상세주소를 확보한 뒤 2차에서 그룹·최소금액·거리 등 전체 조건을 최종 판정한다.
@@ -4251,15 +4340,29 @@ class CallAccessibilityService : AccessibilityService() {
             val specificMatches = rules.mapNotNull { rule ->
                 if (rule.destination.isBlank()) return@mapNotNull null
 
-                val matchedKeyword = destinationKeywords(rule.destination)
-                    .filter { keyword -> normalizedDestination.contains(keyword) }
+                val ruleKeywords = destinationKeywords(rule.destination)
+                val matchedKeyword = ruleKeywords
+                    .filter { keyword ->
+                        if (rule.priority == 1) {
+                            administrativeDestinationParts.any { part -> part.contains(keyword) }
+                        } else {
+                            normalizedDestination.contains(keyword)
+                        }
+                    }
                     .maxByOrNull { keyword ->
-                        normalizedDestination.lastIndexOf(keyword) + keyword.length
+                        if (rule.priority == 1) {
+                            administrativeDestinationParts.indexOfLast { it.contains(keyword) }
+                        } else {
+                            normalizedDestination.lastIndexOf(keyword) + keyword.length
+                        }
                     }
                     ?: return@mapNotNull null
 
-                val matchedKeywordEnd =
+                val matchedKeywordEnd = if (rule.priority == 1) {
+                    administrativeDestinationParts.indexOfLast { it.contains(matchedKeyword) }
+                } else {
                     normalizedDestination.lastIndexOf(matchedKeyword) + matchedKeyword.length
+                }
 
                 Triple(rule, matchedKeywordEnd, matchedKeyword.length)
             }
@@ -4425,7 +4528,11 @@ class CallAccessibilityService : AccessibilityService() {
         val hasAnyDestinationMatch = allRules.any { rule ->
             rule.destination.isBlank() ||
                     destinationKeywords(rule.destination).any { keyword ->
-                        normalizedDestination.contains(keyword)
+                        if (rule.priority == 1) {
+                            administrativeDestinationParts.any { part -> part.contains(keyword) }
+                        } else {
+                            normalizedDestination.contains(keyword)
+                        }
                     }
         }
 
