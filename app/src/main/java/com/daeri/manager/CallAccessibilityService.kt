@@ -51,8 +51,7 @@ class CallAccessibilityService : AccessibilityService() {
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
         val fare: Int,
-        val fingerprint: String,
-        val isPopup: Boolean
+        val fingerprint: String
     )
 
     private data class CallInfo(
@@ -1374,6 +1373,7 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         // 기존 5회 새로고침 및 왕복 전체 스캔을 제거하고 매 주기 현재 화면을 바로 판정한다.
+        isInstantStrategy()
         val cards = mutableListOf<AccessibilityNodeInfo>()
         findCallCards(root, cards)
 
@@ -1426,39 +1426,8 @@ class CallAccessibilityService : AccessibilityService() {
             rememberCallDecisionCompleted(fingerprint)
             if (candidates.none { it.fingerprint == fingerprint }) {
                 candidates.add(
-                    AutomationCandidate(card, info, fare, fingerprint, isPopup = false)
+                    AutomationCandidate(card, info, fare, fingerprint)
                 )
-            }
-        }
-
-        // 상세확인 모드에서는 상단 근거리 팝업도 일반 목록과 같은 후보로 비교한다.
-        if (!instantMode) {
-            val popupNode = findTopPopupNode(root)
-            if (popupNode != null) {
-                val popupBounds = Rect()
-                val rootBounds = Rect()
-                popupNode.getBoundsInScreen(popupBounds)
-                root.getBoundsInScreen(rootBounds)
-                val isTopPopup = !popupBounds.isEmpty &&
-                    popupBounds.top <= rootBounds.top + rootBounds.height() * 0.55f
-
-                if (isTopPopup) {
-                    val popupInfo = analyzeTopPopup(popupNode)
-                    if (popupInfo != null && popupInfo.decision.startsWith("수락 후보")) {
-                        val popupFare = popupInfo.fare
-                        val popupFingerprint = createFingerprint(popupInfo)
-                        if (popupFare != null &&
-                            candidates.none { it.fingerprint == popupFingerprint }
-                        ) {
-                            candidates.add(
-                                AutomationCandidate(
-                                    popupNode, popupInfo, popupFare,
-                                    popupFingerprint, isPopup = true
-                                )
-                            )
-                        }
-                    }
-                }
             }
         }
 
@@ -1472,42 +1441,26 @@ class CallAccessibilityService : AccessibilityService() {
         val hasWaypointCandidate = waypointPriorityEnabled &&
             candidates.any { it.info.hasWaypoint && !it.info.isAffiliate }
 
-        val selected = if (instantMode) {
-            if (hasWaypointCandidate) {
-                candidates.first { it.info.hasWaypoint && !it.info.isAffiliate }
-            } else {
-                candidates.first()
-            }
+        val selected = if (hasWaypointCandidate) {
+            candidates.first { it.info.hasWaypoint && !it.info.isAffiliate }
         } else {
-            // 경유콜 우선 → 목적지 설정 순서 → 금액 순으로 팝업과 목록을 함께 비교한다.
-            candidates.maxWithOrNull(
-                compareBy<AutomationCandidate> {
-                    if (hasWaypointCandidate && it.info.hasWaypoint && !it.info.isAffiliate) 1 else 0
-                }.thenBy {
-                    getDestinationPriority(it.info.destination)
-                }.thenBy { it.fare }
-            ) ?: candidates.first()
+            candidates.first()
         }
 
         val card = selected.node
         val info = selected.info
         val fare = selected.fare
-        val selectedPriority = getDestinationPriority(info.destination)
         appendAutomationReport(
             "CANDIDATE_SELECTED", info.origin, info.destination, fare,
             info.decision,
-            "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 최종 선택. " +
-                "선택출처=${if (selected.isPopup) "상단 팝업" else "하단 목록"}, " +
-                "목적지 우선순위 점수=$selectedPriority, 후보수=${candidates.size}",
+            "즉시처리 모드에서 최종 선택. 선택출처=하단 목록, 후보수=${candidates.size}",
             selected.fingerprint
         )
         candidates.filter { it.fingerprint != selected.fingerprint }.forEach { candidate ->
             appendAutomationReport(
                 "CANDIDATE_NOT_SELECTED", candidate.info.origin, candidate.info.destination,
                 candidate.fare, candidate.info.decision,
-                "다른 후보가 최종 선택됨. 선택된 목적지=${info.destination}, 선택된 금액=${fare}원, " +
-                        "이 후보 우선순위=${getDestinationPriority(candidate.info.destination)}, " +
-                        "선택 후보 우선순위=$selectedPriority, 출처=${if (candidate.isPopup) "상단 팝업" else "하단 목록"}",
+                "다른 후보가 최종 선택됨. 선택된 목적지=${info.destination}, 선택된 금액=${fare}원",
                 candidate.fingerprint
             )
         }
@@ -1541,12 +1494,12 @@ class CallAccessibilityService : AccessibilityService() {
             )
             Log.w(
                 TAG_ACTION,
-                "${if (instantMode) "즉시 전략" else "선별 전략"} 후보 진입: " +
+                "즉시 전략 후보 진입: " +
                         "${info.origin} → ${info.destination}, ${fare}원"
             )
             appendAutomationReport(
                 "DETAIL_ENTER_CLICKED", info.origin, info.destination, fare,
-                info.decision, "${if (instantMode) "즉시처리" else "상세확인"} 모드에서 콜 카드 클릭 성공",
+                info.decision, "즉시처리 모드에서 콜 카드 클릭 성공",
                 createFingerprint(info)
             )
             pendingAutoAccept = true
@@ -1589,16 +1542,6 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     /** longDistanceRules 배열에서 목적지 키워드가 먼저 등장한 규칙일수록 우선순위를 높게 본다. */
-    private fun getDestinationPriority(destination: String): Int {
-        val normalized = normalizeBlacklistText(destination)
-        val rules = getLongDistanceRules()
-        val matchedIndex = rules.indexOfFirst { rule ->
-            rule.destination.split(',', '，').map { normalizeBlacklistText(it) }
-                .filter { it.isNotBlank() }
-                .any { normalized.contains(it) }
-        }
-        return if (matchedIndex < 0) 0 else rules.size - matchedIndex
-    }
 
     private fun clickNodeOrClickableAncestor(
         node: AccessibilityNodeInfo,
@@ -2639,12 +2582,6 @@ class CallAccessibilityService : AccessibilityService() {
             "수락 버튼 클릭 성공으로 자동화를 자동 정지했습니다. 추가 새로고침 및 탐색은 실행하지 않습니다."
         )
     }
-
-    // --------------------------------------------------
-    // 전체 화면 콜 검사
-    // --------------------------------------------------
-
-
 
     // 카드의 표시 텍스트와 현재 출발지로 세션 내 캐시 키를 만든다.
     // 같은 카드가 스크롤 후 다시 나타나면 저장된 1차 판정 결과를 재사용한다.
