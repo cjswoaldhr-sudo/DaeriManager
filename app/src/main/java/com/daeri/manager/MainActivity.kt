@@ -2063,10 +2063,12 @@ class MainActivity : AppCompatActivity() {
                 else -> "확인 불가"
             }
 
-            val decision = item.optString("decision").ifBlank { "판정 내용 없음" }
+            val firstStageDecision = item.optString("decision").ifBlank { "판정 내용 없음" }
+            // 2차 판정이 있으면 카드 상단의 최종 판정결과는 반드시 2차 결과를 사용한다.
+            val decision = item.optString("secondStageDecision").ifBlank { firstStageDecision }
             val detailLines = mutableListOf<String>()
             if (item.optString("secondStageDecision").isNotBlank()) {
-                detailLines.add("1차 상세 진입 판정: $decision")
+                detailLines.add("1차 상세 진입 판정: $firstStageDecision")
                 detailLines.add("2차 최종 판정: ${item.optString("secondStageDecision")}")
             }
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
