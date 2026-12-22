@@ -1802,7 +1802,6 @@ class CallAccessibilityService : AccessibilityService() {
             return true
         }
         captureTopPopupDiagnostics(popupNode, info, "팝업 정보 분석 성공")
-        val fingerprint = createFingerprint(info)
         rememberCallDetection(fingerprint, popupDetectedAtElapsedMs)
         rememberCallDecisionCompleted(fingerprint)
         if (fingerprint != lastPopupTimingFingerprint) {
