@@ -4232,6 +4232,9 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         val decision = when {
+            // 제휴 콜 제외가 켜져 있으면 1차 목록 단계에서 바로 차단해 상세페이지에 진입하지 않는다.
+            entryOnly && isAffiliate && excludeAffiliate ->
+                "제외: 제휴 콜 (1차 상세 진입 차단)"
             entryOnly && ruleConflict != null ->
                 "제외: 목적지 규칙 충돌 ($ruleConflict)"
             entryOnly && matchedRule != null ->
