@@ -417,7 +417,17 @@ object AdministrativeAreaDictionary {
         val possibleTokens = areas.filter { it.city == city }.flatMap { listOf(it.district, it.unit, it.ri) }.filter { it.isNotBlank() }.toSet()
         val result = mutableListOf<String>()
         result += if (city == "천안시") listOf("천안", "천안시") else listOf("아산", "아산시")
-        normalized.drop(cityIndex + 1).forEach { if (it in possibleTokens) result += it }
+        val afterCity = normalized.drop(cityIndex + 1)
+        afterCity.forEach { if (it in possibleTokens) result += it }
+        // 도로명주소가 함께 들어온 경우 기존 기본그룹 키워드 매칭도 유지한다.
+        val localUnitIndex = afterCity.indexOfFirst { token ->
+            areas.any { it.city == city && (it.unit == token || it.ri == token) }
+        }
+        if (localUnitIndex >= 0) {
+            afterCity.drop(localUnitIndex + 1).forEach { token ->
+                if (token.endsWith("로") || token.endsWith("길")) result += token
+            }
+        }
         return result.distinct()
     }
 
