@@ -580,7 +580,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     /**
      * 상세 콜 화면의 '출발' 또는 '도착' 라벨 주변에서 주소를 한 번 추출한다.
-     * 접근성 트리를 재사용하므로 주소 추출 실패가 수락 버튼 탐색을 막지 않는다.
+     * 접근성 트리에서 전체 주소를 추출하며, 목적지 추출 실패 시 자동수락을 중단한다.
      */
     private fun readDetailAddress(root: AccessibilityNodeInfo, labelText: String): String {
         val items = mutableListOf<TextItem>()
@@ -1373,6 +1373,12 @@ class CallAccessibilityService : AccessibilityService() {
                     closeRejectedDetail(root, "상세 목적지 주소 추출 실패")
                     return
                 }
+            }
+
+            if (!pendingDetailAddressCaptured) {
+                // 상세 화면의 주소 노드가 아직 나타나지 않았다. 주소 확인 전에는 절대 수락/거절 판정하지 않는다.
+                scheduleNextTick()
+                return
             }
 
             if (!pendingDetailFinalDecisionPassed) {
@@ -2409,8 +2415,14 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailOrigin = ""
                 pendingDetailDestination = ""
                 pendingDetailFinalDecisionPassed = false
+                pendingActualOrigin = ""
+                pendingCallOrigin = ""
+                pendingCallDestination = ""
+                pendingCallFare = null
                 pendingCallInfo = null
                 pendingCallFingerprint = ""
+                acceptSearchStartedAtElapsedMs = 0L
+                acceptButtonFoundAtElapsedMs = 0L
                 resetScanState("상세 화면 진입 확인 실패 후 목록 탐색 복귀")
             }
             scheduleNextTick()
@@ -2458,7 +2470,11 @@ class CallAccessibilityService : AccessibilityService() {
             pendingDetailDestination,
             pendingCallFare,
             reason,
-            "2차 판정 탈락 콜 닫기 완료: $closeMethod. 동일 금액은 재진입 제외, 금액 변경 시 재판정",
+            if (rememberRejected) {
+                "2차 판정 탈락 콜 닫기 완료: $closeMethod. 동일 금액은 재진입 제외, 금액 변경 시 재판정"
+            } else {
+                "상세 처리 시간 초과로 닫기 완료: $closeMethod. 동일 금액도 다음 탐색에서 재확인 가능"
+            },
             pendingCallFingerprint,
             actualOrigin = pendingActualOrigin,
             detailOrigin = pendingDetailOrigin,
