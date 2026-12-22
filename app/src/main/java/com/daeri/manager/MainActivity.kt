@@ -1544,35 +1544,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 자동화 판정보고서에는 콜 한 건의 최종 판정만 표시한다.
-    private fun isUserFacingAutomationReport(item: JSONObject): Boolean =
-        item.optString("stage") in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")
+    // 자동화 판정보고서에는 최종 콜 판정만 표시한다.
+    // 제휴 콜 제외가 켜져 있으면 제휴 콜은 보고서에서도 숨긴다.
+    private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
+        if (item.optString("stage") !in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")) {
+            return false
+        }
+        val detail = item.optString("detail")
+        val isAffiliate = Regex("""(?:^|[;,])\\s*제휴\\s*=\\s*true(?:[;,]|$)""")
+            .containsMatchIn(detail) || item.optString("decision").contains("제외: 제휴 콜")
+        val excludeAffiliate = preferences.getBoolean("excludeAffiliate", true)
+        return !(excludeAffiliate && isAffiliate)
+    }
 
     /**
-     * 상세 화면에서 나중에 수집한 주소 기록을 최초 콜 판정 행에 합쳐 표시한다.
-     * 원본 로그는 별도 단계로 보존해 기존 진단 데이터도 유지한다.
+     * 상세 주소와 상세 처리시간 기록을 최초 콜 판정 행에 합쳐 표시한다.
+     * 세부 단계 원본은 저장소에 유지하되 보고서 화면에는 콜 한 건으로 묶는다.
      */
     private fun enrichAutomationReport(
         item: JSONObject,
         allReports: List<JSONObject>
     ): JSONObject {
         val enriched = JSONObject(item.toString())
-        val match = allReports
-            .asSequence()
-            .filter { it.optString("stage") == "DETAIL_ADDRESSES_CAPTURED" }
-            .filter { it.optString("destination") == item.optString("destination") }
-            .filter { it.optInt("fare", -1) == item.optInt("fare", -1) }
-            .filter {
-                kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) <= 30_000L
-            }
-            .maxByOrNull { it.optLong("time", 0L) }
+        fun matchingStage(stage: String): JSONObject? =
+            allReports.asSequence()
+                .filter { it.optString("stage") == stage }
+                .filter {
+                    val savedFingerprint = it.optString("fingerprint")
+                    val itemFingerprint = item.optString("fingerprint")
+                    if (savedFingerprint.isNotBlank() && itemFingerprint.isNotBlank()) {
+                        savedFingerprint == itemFingerprint
+                    } else {
+                        it.optString("destination") == item.optString("destination") &&
+                            it.optInt("fare", -1) == item.optInt("fare", -1)
+                    }
+                }
+                .filter { it.optInt("fare", -1) == item.optInt("fare", -1) }
+                .filter {
+                    kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) <= 60_000L
+                }
+                .minByOrNull { kotlin.math.abs(it.optLong("time", 0L) - item.optLong("time", 0L)) }
 
-        if (match != null) {
-            enriched.put("detailOrigin", match.optString("detailOrigin"))
-            enriched.put("detailDestination", match.optString("detailDestination"))
+        val address = matchingStage("DETAIL_ADDRESSES_CAPTURED")
+        if (address != null) {
+            enriched.put("detailOrigin", address.optString("detailOrigin"))
+            enriched.put("detailDestination", address.optString("detailDestination"))
             if (enriched.optString("actualOrigin").isBlank()) {
-                enriched.put("actualOrigin", match.optString("actualOrigin"))
+                enriched.put("actualOrigin", address.optString("actualOrigin"))
             }
+        }
+
+        listOf(
+            "DETAIL_ADDRESS_TIMING" to "detailAddressTiming",
+            "DETAIL_DECISION_TIMING" to "detailDecisionTiming",
+            "DETAIL_CLOSE_TIMING" to "detailCloseTiming"
+        ).forEach { (stage, field) ->
+            matchingStage(stage)?.let { enriched.put(field, it.optString("detail")) }
         }
         return enriched
     }
@@ -1974,7 +2001,16 @@ class MainActivity : AppCompatActivity() {
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
             if (values.containsKey("제휴")) detailLines.add("제휴콜: ${yesNo("제휴")}")
             if (values.containsKey("경유")) detailLines.add("경유: ${yesNo("경유")}")
-            if (values.containsKey("추천가")) detailLines.add("추천요금: ${yesNo("추천가")}");
+            if (values.containsKey("추천가")) detailLines.add("추천요금: ${yesNo("추천가")}")
+            item.optString("detailAddressTiming").takeIf { it.isNotBlank() }?.let {
+                detailLines.add("상세 주소 추출 시간: $it")
+            }
+            item.optString("detailDecisionTiming").takeIf { it.isNotBlank() }?.let {
+                detailLines.add("2차 최종 판정 시간: $it")
+            }
+            item.optString("detailCloseTiming").takeIf { it.isNotBlank() }?.let {
+                detailLines.add("상세 닫기 시간: $it")
+            }
 
             if (values.containsKey("블랙리스트")) {
                 val rawBlacklist = value("블랙리스트")
