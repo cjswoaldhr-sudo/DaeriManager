@@ -2109,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
             if (values.containsKey("추천가")) detailLines.add("추천요금: ${yesNo("추천가")}")
             // 사용자가 확인할 시간은 1차 감지부터 2차 최종 판정이 끝날 때까지의 합계다.
             val finalDecisionTiming = item.optString("detailDecisionTiming")
-            val finalDecisionMs = Regex("""(?:콜 최초 감지|상세 진입)→2차 최종 판정 완료=(\\d+)ms""")
+            val finalDecisionMs = Regex("""(?:콜 최초 감지|상세 진입)→2차 최종 판정 완료=(\d+)ms""")
                 .find(finalDecisionTiming)
                 ?.groupValues
                 ?.getOrNull(1)
@@ -2119,7 +2119,7 @@ class MainActivity : AppCompatActivity() {
 
             // 닫기 동작까지의 시간은 기존 전체 상세 처리시간으로 보조 표시한다.
             val totalDetailTiming = item.optString("detailCloseTiming")
-            val totalDetailMs = Regex("""상세 진입→닫기 클릭=(\\d+)ms""")
+            val totalDetailMs = Regex("""상세 진입→닫기 클릭=(\d+)ms""")
                 .find(totalDetailTiming)
                 ?.groupValues
                 ?.getOrNull(1)
