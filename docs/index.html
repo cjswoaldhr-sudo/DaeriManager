@@ -133,7 +133,7 @@ function enrichPcReport(item,all){
 function renderDetail(detail,item){
  const raw=String(detail||'').trim();
  const values={};
- const pattern=/(?:^|[;,])\\s*([^=;,]+?)\\s*=\\s*([^;,]*)/g;
+ const pattern=/(?:^|[;,])\s*([^=;,]+?)\s*=\s*([^;,]*)/g;
  let match;
  while((match=pattern.exec(raw))!==null) values[match[1].trim()]=match[2].trim();
  const value=key=>String(values[key]??'').trim();
@@ -153,10 +153,10 @@ function renderDetail(detail,item){
  if(Object.prototype.hasOwnProperty.call(values,'경유'))rows.push(['경유',yesNo('경유')]);
  if(Object.prototype.hasOwnProperty.call(values,'추천가'))rows.push(['추천 요금',yesNo('추천가')]);
  const decisionTiming=String(item.detailDecisionTiming||'');
- const finalMs=decisionTiming.match(/상세 진입→2차 최종 판정 완료=(\\d+)ms/);
+ const finalMs=decisionTiming.match(/상세 진입→2차 최종 판정 완료=(\d+)ms/);
  if(finalMs)rows.push(['최종 판정 소요시간',finalMs[1]+'ms']);
  const closeTiming=String(item.detailCloseTiming||'');
- const closeMs=closeTiming.match(/상세 진입→닫기 클릭=(\\d+)ms/);
+ const closeMs=closeTiming.match(/상세 진입→닫기 클릭=(\d+)ms/);
  if(closeMs)rows.push(['상세 화면 처리시간',closeMs[1]+'ms']);
  if(Object.prototype.hasOwnProperty.call(values,'블랙리스트')){
   const b=clean(value('블랙리스트'));
