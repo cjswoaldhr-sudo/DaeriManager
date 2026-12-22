@@ -1600,9 +1600,8 @@ class MainActivity : AppCompatActivity() {
                         itemFingerprint.isNotBlank() && savedFingerprint == itemFingerprint
                     val sameDestination = candidate.optString("destination").trim()
                         .replace(" ", "") == itemDestination && itemDestination.isNotBlank()
-                    val sameOrigin = candidate.optString("origin").trim()
-                        .replace(" ", "") == itemOrigin && itemOrigin.isNotBlank()
-                    Triple(candidate, exactFingerprint, sameDestination || sameOrigin)
+                    // 실제 출발지(origin)는 여러 콜에서 같을 수 있으므로 주소 보조 매칭에 사용하지 않는다.
+                    Triple(candidate, exactFingerprint, sameDestination)
                 }
                 .filter { it.second || it.third }
                 .minByOrNull { (candidate, exactFingerprint, sameRoute) ->
@@ -1972,8 +1971,9 @@ class MainActivity : AppCompatActivity() {
                     val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
                         .ifBlank { "확인 불가" }
                     // 상세 화면 주소가 없으면 최초 콜카드에서 읽은 출발지(origin)를 사용한다.
+                    // 상세 출발지를 읽지 못했을 때 실제 출발지(current origin)를 콜 출발지로 오표시하지 않는다.
                     val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
-                        .ifBlank { item.optString("origin").takeUnless { it == "null" }.orEmpty() }
+                        .ifBlank { "확인 불가" }
                     val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
                     val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
                     val fare = if (item.isNull("fare")) "" else item.optString("fare")
@@ -2095,9 +2095,9 @@ class MainActivity : AppCompatActivity() {
 
             val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
                 .ifBlank { "확인 불가" }
-            // 상세 화면 주소가 없으면 최초 콜카드에서 읽은 출발지(origin)를 표시한다.
+            // 상세 출발지를 읽지 못했으면 실제 출발지를 대신 표시하지 않는다.
             val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
-                .ifBlank { item.optString("origin").takeUnless { it == "null" }.orEmpty() }
+                .ifBlank { "확인 불가" }
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
@@ -2221,7 +2221,7 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
-            addReportText("▶ 실제 출발지  $actualOrigin", 0xFF65A844.toInt(), 13f, true, 8)
+            addReportText("▶ 실제 출발지  $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
             addReportText("▶ 출발지  ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
             if (destination.isNotBlank()) {
                 addReportText("▶ 목적지  $destination", 0xFF2878D0.toInt(), 13f, true, 4)
