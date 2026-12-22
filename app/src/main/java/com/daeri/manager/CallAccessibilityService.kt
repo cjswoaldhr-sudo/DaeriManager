@@ -4222,9 +4222,9 @@ class CallAccessibilityService : AccessibilityService() {
         // 기본그룹 행정구역 매칭에 영향을 주지 않는다.
         fun administrativeDestinationKeywords(value: String): List<String> {
             val parts = value
-                .replace('\\u00A0', ' ')
+                .replace('\u00A0', ' ')
                 .trim()
-                .split(Regex("""\\s+"""))
+                .split(Regex("""\s+"""))
                 .filter { it.isNotBlank() }
             if (parts.isEmpty()) return emptyList()
 
