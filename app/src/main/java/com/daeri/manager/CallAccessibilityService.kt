@@ -3729,8 +3729,9 @@ class CallAccessibilityService : AccessibilityService() {
                 if (stage.startsWith("POPUP_")) "상단 팝업" else ""
             }
 
-            // 콜 판정은 상단/하단 출처를 구분하지 않고 실제 콜 정보로 중복 비교한다.
-            // 거리만 1km 이내로 달라진 경우에도 같은 콜로 본다.
+            // 같은 출처 안에서만 동일 콜 판정을 중복 제거한다.
+            // 상단 팝업과 하단 콜카드는 각각 별도 기록으로 보존한다.
+            // 거리만 1km 이내로 달라진 경우에도 같은 출처의 콜은 중복으로 본다.
             if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
                 val parts = fingerprint.split("|")
                 val currentDistance = Regex("""(\d+(?:\.\d+)?)\s*km""", RegexOption.IGNORE_CASE)
@@ -3741,6 +3742,7 @@ class CallAccessibilityService : AccessibilityService() {
                 val buffer = loadReportBuffer()
                 val duplicate = buffer.asReversed().any { saved ->
                     if (saved.optString("stage") != "CALL_DECISION") return@any false
+                    if (saved.optString("source") != effectiveSource) return@any false
                     val age = now - saved.optLong("time", 0L)
                     if (age < 0L || age >= reportRepeatWindowMs) return@any false
                     // origin은 콜 픽업 주소가 아니라 화면의 '내 위치'라 이동 중 바뀔 수 있다.
@@ -3764,7 +3766,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             val key = if (stage == "CALL_DECISION" && fingerprint.isNotBlank()) {
                 val distanceKey = fingerprint.substringAfterLast("|")
-                "CALL_DECISION|${normalizedReportValue(origin)}|${normalizedReportValue(destination)}|${fare ?: -1}|${distanceKey}"
+                "CALL_DECISION|${effectiveSource}|${normalizedReportValue(origin)}|${normalizedReportValue(destination)}|${fare ?: -1}|${distanceKey}"
             } else {
                 listOf(
                     stage, fingerprint, origin, destination, fare?.toString() ?: "",
