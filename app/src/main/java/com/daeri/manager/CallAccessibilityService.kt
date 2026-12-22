@@ -1693,6 +1693,10 @@ class CallAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         allowAction: Boolean
     ): Boolean {
+        // 운행 표식으로 팝업을 확정하면 제휴 여부만 확인하고 즉시 X 또는 상세 진입한다.
+        val markerPopupNode = findTopPopupCandidateNode(root)
+        if (markerPopupNode != null) return handleTopPopupByMarker(markerPopupNode, root, allowAction)
+
         val popupInspectionStartedAtElapsedMs = SystemClock.elapsedRealtime()
         val popupNode = findTopPopupNode(root) ?: run {
             val candidate = findTopPopupCandidateNode(root)
@@ -1983,6 +1987,142 @@ class CallAccessibilityService : AccessibilityService() {
         return true
     }
 
+    private fun handleTopPopupByMarker(
+        popupNode: AccessibilityNodeInfo,
+        root: AccessibilityNodeInfo,
+        allowAction: Boolean
+    ): Boolean {
+        val detectedAt = SystemClock.elapsedRealtime()
+        if (activePopupFirstDetectedAtElapsedMs <= 0L) {
+            activePopupFirstDetectedAtElapsedMs = detectedAt
+            appendAutomationReport("POPUP_FIRST_DETECTED", detail = "운행 표식 감지로 상단 팝업 확정")
+        }
+        val items = mutableListOf<TextItem>()
+        collectTextItems(popupNode, items)
+        val rawText = items.joinToString(" | ") { it.text }
+        val isAffiliate = items.any { it.text.contains("제휴", ignoreCase = true) }
+        val bounds = Rect()
+        popupNode.getBoundsInScreen(bounds)
+        val markerIdentity = (rawText + "|" + bounds.toShortString()).hashCode().toString()
+        val markerDestination = "상단팝업_$markerIdentity"
+        val fare = items.firstNotNullOfOrNull { item ->
+            Regex("""(?<!\d)(\d{1,3}(?:,\d{3})+|\d{4,})(?:원|P)?(?!\d)""")
+                .find(item.text.trim())?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
+        }
+        val distance = items.firstNotNullOfOrNull { item ->
+            Regex("""(\d+(?:\.\d+)?\s?km)""", RegexOption.IGNORE_CASE)
+                .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
+        }.orEmpty()
+        val info = CallInfo(
+            origin = currentOrigin, destination = markerDestination, fare = fare,
+            isAffiliate = isAffiliate,
+            hasWaypoint = items.any { it.text.contains("경유") },
+            isRecommendedFare = items.any { it.text.contains("추천가") },
+            distance = distance,
+            decision = if (isAffiliate && decisionSettings.excludeAffiliate)
+                "제외: 제휴 콜 (상단 팝업 1차 차단)"
+            else "수락 후보: 상단 팝업 상세 확인"
+        )
+        val fingerprint = createFingerprint(info)
+        captureTopPopupDiagnostics(
+            popupNode, info,
+            "운행 표식으로 상단 팝업 확정; 제휴=\${if (isAffiliate) "있음" else "없음"}; " +
+                "금액/거리/목적지 완전 추출을 기다리지 않고 다음 단계 진행"
+        )
+        appendAutomationReport(
+            "POPUP_MARKER_DECISION", origin = currentOrigin, fare = fare,
+            decision = info.decision,
+            detail = "운행 표식 감지; 제휴=\${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
+            fingerprint = fingerprint
+        )
+        val screenBounds = Rect()
+        root.getBoundsInScreen(screenBounds)
+        if (bounds.isEmpty || screenBounds.isEmpty ||
+            bounds.top > screenBounds.top + screenBounds.height() * 0.55f
+        ) {
+            appendAutomationReport(
+                "POPUP_MARKER_BOUNDS_INVALID", decision = "상단 팝업 위치 확인 실패",
+                detail = "운행 표식은 있으나 팝업 클릭 영역이 유효하지 않음: $bounds",
+                fingerprint = fingerprint
+            )
+            return true
+        }
+        if (!allowAction || !automationEnabled) return true
+        if (lastPopupFingerprint != fingerprint) {
+            lastPopupFingerprint = fingerprint
+            popupActionInProgress = false
+        }
+        if (lastDetailRejectedPopupFingerprint == fingerprint && lastDetailClosedAtElapsedMs > 0L) {
+            appendAutomationReport(
+                "POPUP_BLOCKED_AFTER_DETAIL_REJECTION", origin = currentOrigin, fare = fare,
+                decision = "이전 상세 판정에서 제외된 동일 팝업",
+                detail = "상세페이지에서 이미 제외된 동일 상단 팝업이므로 재진입하지 않음",
+                fingerprint = fingerprint
+            )
+            return true
+        }
+        if (isAffiliate && decisionSettings.excludeAffiliate) {
+            if (fingerprint == lastPopupActionFingerprint || popupCloseGestureInProgress) return true
+            appendAutomationReport(
+                "POPUP_CLOSE_ROUTINE_ENTERED", origin = currentOrigin, fare = fare,
+                decision = info.decision, detail = "운행 표식 확인 후 제휴 텍스트 감지. X 닫기 실행",
+                fingerprint = fingerprint
+            )
+            val dispatched = clickPopupClose(screenBounds, popupNode, info, fingerprint)
+            if (dispatched) {
+                lastPopupActionFingerprint = fingerprint
+                popupActionInProgress = true
+                popupActionSince = System.currentTimeMillis()
+            }
+            return true
+        }
+        if (fingerprint == lastPopupActionFingerprint) return true
+        appendAutomationReport(
+            "POPUP_SELECT_CLICK_ATTEMPT", origin = currentOrigin, fare = fare,
+            decision = info.decision,
+            detail = "운행 표식 확인 및 제휴 없음. 금액/거리/목적지 파싱 대기 없이 팝업 본문 클릭",
+            fingerprint = fingerprint
+        )
+        val clicked = clickNodeOrClickableAncestor(popupNode, root)
+        if (!clicked) {
+            appendAutomationReport(
+                "POPUP_SELECT_CLICK_FAILED", origin = currentOrigin, fare = fare,
+                decision = info.decision, detail = "운행 표식 확인 후 상단 팝업 본문 클릭 실패",
+                fingerprint = fingerprint
+            )
+            return true
+        }
+        val now = SystemClock.elapsedRealtime()
+        appendAutomationReport(
+            "POPUP_ACCEPT_CLICKED", origin = currentOrigin, fare = fare,
+            decision = info.decision,
+            detail = "제휴 없음 확인 후 상단 팝업 본문 클릭 성공. 상세페이지 진입 대기",
+            fingerprint = fingerprint
+        )
+        activePopupFirstDetectedAtElapsedMs = 0L
+        pendingAutoAccept = true
+        pendingSince = System.currentTimeMillis()
+        pendingDetailEntryAtElapsedMs = now
+        pendingDetailAddressReadCostMs = 0L
+        pendingDetailAddressCapturedAtElapsedMs = 0L
+        pendingDetailDecisionCompletedAtElapsedMs = 0L
+        pendingDetailAddressCaptured = false
+        pendingDetailAddressAttempts = 0
+        pendingDetailOrigin = ""
+        pendingDetailDestination = ""
+        pendingActualOrigin = currentOrigin
+        pendingCallOrigin = info.origin
+        pendingCallDestination = ""
+        pendingCallFare = fare
+        pendingCallFingerprint = fingerprint
+        pendingCallInfo = info
+        pendingDetailFinalDecisionPassed = false
+        lastPopupActionFingerprint = fingerprint
+        popupActionInProgress = true
+        popupActionSince = pendingSince
+        return true
+    }
+
     private fun findTopPopupCandidateNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val rootBounds = Rect()
         root.getBoundsInScreen(rootBounds)
@@ -1995,6 +2135,7 @@ class CallAccessibilityService : AccessibilityService() {
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if (!bounds.isEmpty &&
+                node.isClickable && node.isEnabled &&
                 bounds.top <= rootBounds.top + rootBounds.height() * 0.55f &&
                 hasTopPopupDurationMarker(node)
             ) {
