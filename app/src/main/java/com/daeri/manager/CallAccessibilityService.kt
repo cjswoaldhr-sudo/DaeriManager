@@ -1540,8 +1540,6 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** longDistanceRules 배열에서 목적지 키워드가 먼저 등장한 규칙일수록 우선순위를 높게 본다. */
-
     private fun clickNodeOrClickableAncestor(
         node: AccessibilityNodeInfo,
         root: AccessibilityNodeInfo
@@ -2703,7 +2701,7 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     // --------------------------------------------------
-    // 빠른 다음 탐색 예약
+    // 다음 자동화 주기 예약
     // --------------------------------------------------
 
 
