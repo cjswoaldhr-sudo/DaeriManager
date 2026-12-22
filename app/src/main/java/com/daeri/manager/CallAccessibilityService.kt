@@ -3282,6 +3282,7 @@ class CallAccessibilityService : AccessibilityService() {
                 // 클릭 같은 행동 기록은 바로 저장
                 flushReports()
             }
+            Thread { SupabaseReportSync.upload(this, item) }.start()
         } catch (e: Exception) {
             Log.e(TAG_RESULT, "자동화 보고서 저장 실패: ${e.message}")
         }
