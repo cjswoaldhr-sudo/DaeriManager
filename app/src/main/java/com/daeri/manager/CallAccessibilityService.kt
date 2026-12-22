@@ -619,7 +619,7 @@ class CallAccessibilityService : AccessibilityService() {
         return candidates.firstOrNull()?.text
             ?.lines()
             ?.map { it.trim() }
-            ?.firstOrNull { line ->
+            ?.filter { line ->
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
                     line != "출발지" && line != "도착지" &&
@@ -627,8 +627,10 @@ class CallAccessibilityService : AccessibilityService() {
                     !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
                     !line.contains("수익") &&
-                    !line.contains("수락")
+                    !line.contains("수락") &&
+                    !line.contains("카드")
             }
+            ?.joinToString(" ")
             ?.replace(Regex("^[♥♡❤\\s]+"), "")
             ?.trim()
             .orEmpty()
@@ -2392,6 +2394,29 @@ class CallAccessibilityService : AccessibilityService() {
         rememberRejected: Boolean = true
     ) {
         val info = pendingCallInfo
+        val detailScreenLikely =
+            findTextNode(root, "수락") != null ||
+                (findTextNode(root, "출발") != null && findTextNode(root, "도착") != null)
+
+        if (!detailScreenLikely) {
+            // 클릭 직후 화면 전환 중이거나 상세 진입이 실패한 상태일 수 있다.
+            // 목록 화면에서 시스템 뒤로가기를 실행하지 않도록 상세 화면 표식이 확인될 때까지 기다린다.
+            if (reason.contains("시간 초과")) {
+                pendingAutoAccept = false
+                pendingSince = 0L
+                pendingDetailAddressCaptured = false
+                pendingDetailAddressAttempts = 0
+                pendingDetailOrigin = ""
+                pendingDetailDestination = ""
+                pendingDetailFinalDecisionPassed = false
+                pendingCallInfo = null
+                pendingCallFingerprint = ""
+                resetScanState("상세 화면 진입 확인 실패 후 목록 탐색 복귀")
+            }
+            scheduleNextTick()
+            return
+        }
+
         val closeText = findTextNode(root, "닫기")
         val closeTarget = when {
             closeText == null -> null
