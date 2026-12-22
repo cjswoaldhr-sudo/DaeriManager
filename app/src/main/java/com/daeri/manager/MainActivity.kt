@@ -3610,29 +3610,45 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
                 listContainer.addView(TextView(this).apply {
                     text = city
-                    textSize = 16f
+                    textSize = 17f
                     setTypeface(null, android.graphics.Typeface.BOLD)
-                    setTextColor(Color.parseColor("#26374A"))
-                    setPadding(0, dp(12), 0, dp(6))
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#2457A6"))
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
                 })
 
-                for (area in cityMatches) {
-                    val parent = listOf(area.district, area.unit)
-                        .filter { it.isNotBlank() }.joinToString(" ")
-                    val entryName = if (area.ri.isNotBlank()) area.ri else area.unit
-                    listContainer.addView(TextView(this).apply {
-                        text = "• " + (if (parent.isNotBlank()) "$parent  →  " else "") +
-                            entryName + "  [" + area.kind + "]"
-                        textSize = 13f
-                        setTextColor(Color.DKGRAY)
-                        setPadding(dp(8), dp(5), 0, dp(5))
-                    })
+                val parentGroups = cityMatches.groupBy { area ->
+                    listOf(area.district, area.unit).filter { it.isNotBlank() }.joinToString(" ")
+                }
+                for ((parentName, areasInParent) in parentGroups) {
+                    if (parentName.isNotBlank()) {
+                        listContainer.addView(TextView(this).apply {
+                            text = parentName
+                            textSize = 14f
+                            setTypeface(null, android.graphics.Typeface.BOLD)
+                            setTextColor(Color.parseColor("#243447"))
+                            setBackgroundColor(Color.parseColor("#E5EDF8"))
+                            setPadding(dp(16), dp(7), dp(10), dp(7))
+                        })
+                    }
+                    for (area in areasInParent) {
+                        val entryName = if (area.ri.isNotBlank()) area.ri else area.unit
+                        listContainer.addView(TextView(this).apply {
+                            text = "• " + entryName + "  [" + area.kind + "]"
+                            textSize = 14f
+                            setTypeface(null, android.graphics.Typeface.BOLD)
+                            setTextColor(Color.parseColor("#202124"))
+                            setBackgroundColor(Color.WHITE)
+                            setPadding(dp(28), dp(7), dp(10), dp(7))
+                        })
+                    }
                 }
             }
             if (filtered.isEmpty()) {
                 listContainer.addView(TextView(this).apply {
                     text = "검색 결과가 없습니다."
                     textSize = 13f
+                    setTextColor(Color.DKGRAY)
                     setPadding(0, dp(12), 0, dp(12))
                 })
             }
