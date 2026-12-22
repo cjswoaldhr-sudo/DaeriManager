@@ -3961,7 +3961,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         val allText = items.joinToString(" ") { it.text }
 
-        if (allText.contains("콜밭도착")) return null
+        // '콜밭도착'은 카드의 유형 표시이므로 콜 자체를 1차 분석에서 제외하지 않는다.
 
         val cardBounds = Rect()
         card.getBoundsInScreen(cardBounds)
