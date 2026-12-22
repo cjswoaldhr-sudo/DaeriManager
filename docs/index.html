@@ -19,7 +19,9 @@ function init(){
   return;
  }
  try{
-  const checkedUrl=new window.URL(SUPABASE_URL);\n  if(checkedUrl.protocol!=='https:'||checkedUrl.hostname!=='ntpcxiilwsxwbfcnrmcd.supabase.co') throw new Error('Project URL 브라우저 검사 실패: '+checkedUrl.href);\n  db=window.supabase.createClient(checkedUrl.origin,k);
+  const checkedUrl=new window.URL(SUPABASE_URL);
+  if(checkedUrl.protocol!=='https:'||checkedUrl.hostname!=='ntpcxiilwsxwbfcnrmcd.supabase.co') throw new Error('Project URL 브라우저 검사 실패: '+checkedUrl.href);
+  db=window.supabase.createClient(checkedUrl.origin,k);
   $('setupMessage').textContent='';
   db.auth.getSession().then(({data,error})=>{
    if(error) throw error;
