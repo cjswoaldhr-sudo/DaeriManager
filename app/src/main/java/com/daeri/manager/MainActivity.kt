@@ -3604,7 +3604,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                 AdministrativeAreaDictionary.areas.size + "개"
 
             for ((city, cityAreas) in AdministrativeAreaDictionary.groupedDisplay()) {
-                val matches = cityAreas.filter { it in filtered }
+                val matches = cityAreas.filter { it in filtered && it.kind != "시" && it.kind != "구" }
                 if (matches.isEmpty()) continue
                 listContainer.addView(TextView(this).apply {
                     text = city
