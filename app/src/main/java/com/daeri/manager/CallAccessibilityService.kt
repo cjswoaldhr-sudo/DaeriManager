@@ -1482,7 +1482,6 @@ class CallAccessibilityService : AccessibilityService() {
 
         cards.forEach { card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCard(card)
             val info = analyzeLowerCallCard(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
 
