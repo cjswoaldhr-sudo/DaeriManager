@@ -392,7 +392,12 @@ class MainActivity : AppCompatActivity() {
                 Thread {
                     preferences.edit().putString("supabase_publishable_key", keyValue).apply()
                     val ok = SupabaseReportSync.signUp(this, emailValue, passwordValue)
-                    runOnUiThread { Toast.makeText(this, if (ok) "계정 생성 및 연결 완료" else "계정 생성 실패. 이메일 확인 설정을 확인해 주세요.", Toast.LENGTH_LONG).show() }
+                    runOnUiThread {
+                        if (ok) Toast.makeText(this, "계정 생성 및 연결 완료", Toast.LENGTH_LONG).show()
+                        else AlertDialog.Builder(this).setTitle("계정 생성 실패")
+                            .setMessage(SupabaseReportSync.lastError.ifBlank { "원인을 확인할 수 없습니다." })
+                            .setPositiveButton("확인", null).show()
+                    }
                 }.start()
             }.setNegativeButton("취소", null).show()
     }
