@@ -199,6 +199,8 @@ class CallAccessibilityService : AccessibilityService() {
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
+    // 최초 감지 시각은 5분 동안 보관해 최종 판정까지 걸린 시간을 계산한다.
+    private val trackingDuration = 5 * 60 * 1000L
     private var activeCallDetectedAtElapsedMs = 0L
     // 상세화면 수락 버튼 탐색 및 클릭 구간별 처리시간 측정
     private var acceptSearchStartedAtElapsedMs = 0L
