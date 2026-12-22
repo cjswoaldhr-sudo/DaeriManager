@@ -1637,10 +1637,9 @@ class MainActivity : AppCompatActivity() {
         if (normalize(a.optString("destination")) != normalize(b.optString("destination"))) return false
         if (a.optInt("fare", -1) != b.optInt("fare", -1)) return false
         if (kotlin.math.abs(a.optLong("time", 0L) - b.optLong("time", 0L)) > 10 * 60 * 1000L) return false
-        val da = reportDistanceKm(a)
-        val db = reportDistanceKm(b)
-        return if (da != null && db != null) kotlin.math.abs(da - db) <= 1.0
-        else a.optString("fingerprint") == b.optString("fingerprint")
+        // 같은 목적지·금액·시간대의 콜은 거리/지문이 달라도 같은 콜로 본다.
+        // 상세 진입 전후에 거리 문자열이 달라져 중복 카드가 생기는 것을 방지한다.
+        return true
     }
 
     private fun isTopPopupAutomationReport(item: JSONObject): Boolean {
@@ -1696,6 +1695,9 @@ class MainActivity : AppCompatActivity() {
             val first = merged[firstIndex]
             first.put("secondStageDecision", secondDecision)
             first.put("secondStageTime", second.optLong("time", 0L))
+            if (second.optString("detail").isNotBlank()) {
+                first.put("secondStageDetail", second.optString("detail"))
+            }
             if (second.optString("detailDestination").isNotBlank()) {
                 first.put("detailDestination", second.optString("detailDestination"))
             }
@@ -1723,11 +1725,37 @@ class MainActivity : AppCompatActivity() {
                 val itemIsPopup = isTopPopupAutomationReport(item)
                 val previousIsPopup = isTopPopupAutomationReport(previous)
                 val itemIsNewer = item.optLong("time", 0L) > previous.optLong("time", 0L)
-                if ((itemIsPopup && !previousIsPopup) ||
+                val preferred = if ((itemIsPopup && !previousIsPopup) ||
                     (itemIsPopup == previousIsPopup && itemIsNewer)
+                ) item else previous
+                val other = if (preferred === item) previous else item
+                val combined = JSONObject(preferred.toString())
+
+                // 중복 행을 하나로 줄이더라도 서로 다른 단계에서 수집한 판정 정보는 보존한다.
+                if (combined.optString("secondStageDecision").isBlank() &&
+                    other.optString("secondStageDecision").isNotBlank()
                 ) {
-                    unique[duplicateIndex] = item
+                    combined.put("secondStageDecision", other.optString("secondStageDecision"))
+                    combined.put("secondStageTime", other.optLong("secondStageTime", other.optLong("time", 0L)))
                 }
+                if (combined.optString("secondStageDetail").isBlank() &&
+                    other.optString("secondStageDetail").isNotBlank()
+                ) {
+                    combined.put("secondStageDetail", other.optString("secondStageDetail"))
+                }
+                if (combined.optString("detailDestination").isBlank()) {
+                    combined.put("detailDestination", other.optString("detailDestination"))
+                }
+                if (combined.optString("detailOrigin").isBlank()) {
+                    combined.put("detailOrigin", other.optString("detailOrigin"))
+                }
+                val preferredDetail = combined.optString("detail")
+                val otherDetail = other.optString("detail")
+                if (otherDetail.isNotBlank() && otherDetail != preferredDetail) {
+                    combined.put("detail", listOf(otherDetail, preferredDetail)
+                        .filter { it.isNotBlank() }.distinct().joinToString(";"))
+                }
+                unique[duplicateIndex] = combined
             }
         }
         return unique
@@ -2051,7 +2079,11 @@ class MainActivity : AppCompatActivity() {
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
-            val detail = automationReportDisplayDetail(item)
+            // 1차/2차 판정의 상세 문자열을 함께 해석해 규칙·거리 정보가 빠지지 않게 한다.
+            val firstDetail = automationReportDisplayDetail(item)
+            val secondDetail = item.optString("secondStageDetail")
+            val detail = listOf(firstDetail, secondDetail)
+                .filter { it.isNotBlank() }.distinct().joinToString(";")
             val values = mutableMapOf<String, String>()
             Regex("(?:^|[;,])\\s*([^=;,]+?)\\s*=\\s*([^;,]*)").findAll(detail).forEach { match ->
                 values[match.groupValues[1].trim()] = match.groupValues[2].trim()
