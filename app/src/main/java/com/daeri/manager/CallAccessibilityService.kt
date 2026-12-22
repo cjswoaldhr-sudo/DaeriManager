@@ -2026,13 +2026,13 @@ class CallAccessibilityService : AccessibilityService() {
         val fingerprint = createFingerprint(info)
         captureTopPopupDiagnostics(
             popupNode, info,
-            "운행 표식으로 상단 팝업 확정; 제휴=\${if (isAffiliate) "있음" else "없음"}; " +
+            "운행 표식으로 상단 팝업 확정; 제휴=${if (isAffiliate) "있음" else "없음"}; " +
                 "금액/거리/목적지 완전 추출을 기다리지 않고 다음 단계 진행"
         )
         appendAutomationReport(
             "POPUP_MARKER_DECISION", origin = currentOrigin, fare = fare,
             decision = info.decision,
-            detail = "운행 표식 감지; 제휴=\${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
+            detail = "운행 표식 감지; 제휴=${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
             fingerprint = fingerprint
         )
         val screenBounds = Rect()
