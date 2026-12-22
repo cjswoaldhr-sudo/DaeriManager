@@ -3304,9 +3304,9 @@ class CallAccessibilityService : AccessibilityService() {
         val cardBounds = Rect()
         card.getBoundsInScreen(cardBounds)
 
-        val isAffiliate = baseInfo?.isAffiliate ?: allText.contains("제휴")
-        val hasWaypoint = baseInfo?.hasWaypoint ?: allText.contains("경유")
-        val isRecommendedFare = baseInfo?.isRecommendedFare ?: allText.contains("추천가")
+        val isAffiliate = allText.contains("제휴") || baseInfo?.isAffiliate == true
+        val hasWaypoint = allText.contains("경유") || baseInfo?.hasWaypoint == true
+        val isRecommendedFare = allText.contains("추천가") || baseInfo?.isRecommendedFare == true
 
         val exactFareText = items.map { it.text.trim() }.firstOrNull {
             Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it)
@@ -3787,7 +3787,7 @@ class CallAccessibilityService : AccessibilityService() {
      */
     private fun isRejectedDetailVersion(info: CallInfo): Boolean {
         fun normalize(value: String): String =
-            value.replace("\\u00A0", " ").filterNot { it.isWhitespace() }.trim()
+            value.replace('\u00A0', ' ').filterNot { it.isWhitespace() }.trim()
 
         val currentDistanceKm = parseDistanceKm(info.distance) ?: return false
         return rejectedDetailVersions.any { rejected ->
