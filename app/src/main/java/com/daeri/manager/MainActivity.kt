@@ -3574,7 +3574,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         val searchInput = EditText(this).apply {
             hint = "읍·면·동·리 이름 검색 (예: 석곡리)"
             textSize = 14f
-            singleLine = true
+            setSingleLine(true)
             setPadding(dp(10), dp(6), dp(10), dp(6))
         }
         val summary = TextView(this).apply {
