@@ -1263,30 +1263,28 @@ class CallAccessibilityService : AccessibilityService() {
     // 상세 진입 후 콜이 이미 배정되었거나 취소된 안내가 표시되면 수락 절차를 중단한다.
     // 공백/줄바꿈 차이는 무시하되, 두 안내 문구의 의미가 모두 일치할 때만 감지한다.
     private fun detectUnavailableCallNotice(root: AccessibilityNodeInfo): String? {
-        fun normalize(value: CharSequence?): String =
-            value?.toString()
-                ?.replace('\u00A0', ' ')
-                ?.filterNot { it.isWhitespace() }
-                .orEmpty()
+        val allText = StringBuilder()
 
-        fun search(node: AccessibilityNodeInfo): String? {
-            val combined = normalize(node.text) + normalize(node.contentDescription)
+        fun collect(node: AccessibilityNodeInfo) {
+            node.text?.toString()?.let { allText.append(it).append(' ') }
+            node.contentDescription?.toString()?.let { allText.append(it).append(' ') }
 
-            return when {
-                combined.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
-                combined.contains("취소된콜입니다") -> "취소된 콜입니다"
-                else -> {
-                    for (index in 0 until node.childCount) {
-                        val child = node.getChild(index) ?: continue
-                        val found = search(child)
-                        if (found != null) return found
-                    }
-                    null
-                }
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                collect(child)
             }
         }
 
-        return search(root)
+        collect(root)
+        val normalized = allText.toString()
+            .replace('\u00A0', ' ')
+            .filterNot { it.isWhitespace() }
+
+        return when {
+            normalized.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
+            normalized.contains("취소된콜입니다") -> "취소된 콜입니다"
+            else -> null
+        }
     }
 
     private fun automationTick() {
