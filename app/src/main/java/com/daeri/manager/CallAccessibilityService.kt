@@ -711,7 +711,7 @@ class CallAccessibilityService : AccessibilityService() {
                             try {
                                 val wm = getSystemService(WINDOW_SERVICE) as WindowManager
                                 wm.updateViewLayout(view, params)
-                                updateStrategyOverlayPosition()
+                                updateRefreshOverlayPosition()
                             } catch (e: Exception) {
                                 Log.e(TAG_ACTION, "버튼 이동 실패", e)
                             }
