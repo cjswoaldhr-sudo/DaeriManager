@@ -1347,17 +1347,8 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailDecisionCompletedAtElapsedMs = SystemClock.elapsedRealtime()
                 val addressToDecisionMs = if (pendingDetailAddressCapturedAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailAddressCapturedAtElapsedMs).coerceAtLeast(0L) else -1L
                 val entryToDecisionMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
-                val firstDetectedAt = callFirstDetectedAt[pendingCallFingerprint]
-                    ?: pendingDetailEntryAtElapsedMs
-                val detectionToFinalDecisionMs =
-                    (pendingDetailDecisionCompletedAtElapsedMs - firstDetectedAt).coerceAtLeast(0L)
-                val totalStartLabel = if (callFirstDetectedAt.containsKey(pendingCallFingerprint)) {
-                    "콜 최초 감지"
-                } else {
-                    "상세 진입"
-                }
                 val decisionTimingMessage =
-                    "${totalStartLabel}→2차 최종 판정 완료=${detectionToFinalDecisionMs}ms, " +
+                    "상세 진입→2차 최종 판정 완료=${entryToDecisionMs}ms, " +
                     "주소 추출 완료→2차 판정 완료=${addressToDecisionMs}ms, " +
                     "상세 진입→2차 판정 완료=${entryToDecisionMs}ms"
                 Log.i(TAG_ACTION, "[상세 처리시간 C] $decisionTimingMessage")
