@@ -195,6 +195,9 @@ class CallAccessibilityService : AccessibilityService() {
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
     private val automationSessionDecisionKeys = mutableSetOf<String>()
+    // 같은 자동화 세션에서 동일한 카드 원문은 다시 파싱/판정하지 않는다.
+    // 원문→판정 결과를 보관해 스크롤로 재등장한 카드도 기존 결과를 재사용한다.
+    private val lowerCardAnalysisCache = mutableMapOf<String, CallInfo?>()
 
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
@@ -267,6 +270,7 @@ class CallAccessibilityService : AccessibilityService() {
         lastOriginDistanceLog = ""
         lastOriginDistanceSettingsLog = ""
         lastRuleDiagnosticByCall.clear()
+        lowerCardAnalysisCache.clear()
 
         refreshCount = 0
         resetScanState("콜 판정 설정 변경")
@@ -1055,6 +1059,7 @@ class CallAccessibilityService : AccessibilityService() {
             refreshGestureInProgress = false
 
             resetScanState("사용자 정지")
+            lowerCardAnalysisCache.clear()
 
             Log.w(TAG_ACTION, "사용자가 긴급 정지를 실행했습니다.")
         } else {
@@ -1065,6 +1070,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
+            lowerCardAnalysisCache.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
@@ -1585,7 +1591,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         cards.forEach { card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCard(card) ?: return@forEach
+            val info = analyzeLowerCallCardOnce(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
 
             // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
@@ -2735,7 +2741,7 @@ class CallAccessibilityService : AccessibilityService() {
         // 현재 화면에 보이는 하단 콜을 빠짐없이 판정한다.
         cards.forEachIndexed { index, card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCard(card) ?: return@forEachIndexed
+            val info = analyzeLowerCallCardOnce(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
 
             val sessionDecisionKey = fingerprint + "|" + (info.fare ?: -1)
@@ -2835,6 +2841,34 @@ class CallAccessibilityService : AccessibilityService() {
             "상세확인 화면 검사 완료: 전체=${cards.size}, 제휴=${affiliateCount}, " +
                 "일반=${normalCount}, 조건충족=${eligibleCount}, 누적후보=${scanCandidates.size}"
         )
+    }
+
+    // 카드의 표시 텍스트와 현재 출발지로 세션 내 캐시 키를 만든다.
+    // 같은 카드가 스크롤 후 다시 나타나면 저장된 1차 판정 결과를 재사용한다.
+    private fun lowerCardContentSignature(card: AccessibilityNodeInfo): String {
+        val items = mutableListOf<TextItem>()
+        collectTextItems(card, items)
+        val content = items.joinToString("#") {
+            it.text.replace("\\s+".toRegex(), " ").trim()
+        }
+        if (content.isBlank()) return ""
+        return currentOrigin.replace(" ", "").trim() + "|" + content
+    }
+
+    private fun analyzeLowerCallCardOnce(card: AccessibilityNodeInfo): CallInfo? {
+        val signature = lowerCardContentSignature(card)
+        if (signature.isBlank()) return analyzeLowerCallCard(card)
+
+        if (lowerCardAnalysisCache.containsKey(signature)) {
+            return lowerCardAnalysisCache[signature]
+        }
+
+        val info = analyzeLowerCallCard(card)
+        if (lowerCardAnalysisCache.size >= 3000) {
+            lowerCardAnalysisCache.clear()
+        }
+        lowerCardAnalysisCache[signature] = info
+        return info
     }
 
     private fun buildViewportSignature(
