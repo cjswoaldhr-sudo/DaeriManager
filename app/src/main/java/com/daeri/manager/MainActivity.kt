@@ -372,8 +372,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(20), dp(8), dp(20), 0)
             addView(email); addView(password); addView(publishable)
         }
-        AlertDialog.Builder(this).setTitle("PC 보고서 연결")
-            .setMessage("PC에서도 사용할 이메일과 비밀번호를 입력하세요.")
+        AlertDialog.Builder(this).setTitle("PC 보고서 로그인")
+            .setMessage("PC 웹페이지에서 먼저 만든 계정으로 로그인하세요.\nPublishable key는 기존 설정을 그대로 사용하면 됩니다.")
             .setView(box)
             .setPositiveButton("로그인") { _, _ ->
                 val emailValue = email.text.toString().trim()
@@ -382,24 +382,16 @@ class MainActivity : AppCompatActivity() {
                 Thread {
                     preferences.edit().putString("supabase_publishable_key", keyValue).apply()
                     val ok = SupabaseReportSync.signIn(this, emailValue, passwordValue)
-                    runOnUiThread { Toast.makeText(this, if (ok) "클라우드 연결 완료" else "로그인 실패: 계정 정보를 확인해 주세요.", Toast.LENGTH_LONG).show() }
-                }.start()
-            }
-            .setNeutralButton("새 계정 만들기") { _, _ ->
-                val emailValue = email.text.toString().trim()
-                val passwordValue = password.text.toString()
-                val keyValue = publishable.text.toString().trim()
-                Thread {
-                    preferences.edit().putString("supabase_publishable_key", keyValue).apply()
-                    val ok = SupabaseReportSync.signUp(this, emailValue, passwordValue)
+                    val error = SupabaseReportSync.lastError
                     runOnUiThread {
-                        if (ok) Toast.makeText(this, "계정 생성 및 연결 완료", Toast.LENGTH_LONG).show()
-                        else AlertDialog.Builder(this).setTitle("계정 생성 실패")
-                            .setMessage(SupabaseReportSync.lastError.ifBlank { "원인을 확인할 수 없습니다." })
+                        if (ok) Toast.makeText(this, "클라우드 연결 완료", Toast.LENGTH_LONG).show()
+                        else AlertDialog.Builder(this).setTitle("로그인 실패")
+                            .setMessage(error.ifBlank { "이메일과 비밀번호를 확인해 주세요." })
                             .setPositiveButton("확인", null).show()
                     }
                 }.start()
-            }.setNegativeButton("취소", null).show()
+            }
+            .setNegativeButton("취소", null).show()
     }
 
     private fun createSettingsJson(): JSONObject {
