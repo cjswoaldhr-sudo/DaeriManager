@@ -1001,7 +1001,6 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
-            lowerCardAnalysisCache.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
