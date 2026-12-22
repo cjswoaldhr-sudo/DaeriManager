@@ -383,11 +383,28 @@ class MainActivity : AppCompatActivity() {
                     preferences.edit().putString("supabase_publishable_key", keyValue).apply()
                     val ok = SupabaseReportSync.signIn(this, emailValue, passwordValue)
                     val error = SupabaseReportSync.lastError
-                    runOnUiThread {
-                        if (ok) Toast.makeText(this, "클라우드 연결 완료", Toast.LENGTH_LONG).show()
-                        else AlertDialog.Builder(this).setTitle("로그인 실패")
-                            .setMessage(error.ifBlank { "이메일과 비밀번호를 확인해 주세요." })
-                            .setPositiveButton("확인", null).show()
+                    if (ok) {
+                        val saved = try {
+                            JSONArray(preferences.getString("automationReports", "[]") ?: "[]")
+                        } catch (_: Exception) { JSONArray() }
+                        val uploaded = SupabaseReportSync.uploadHistorical(this, saved)
+                        val syncError = SupabaseReportSync.lastError
+                        runOnUiThread {
+                            if (uploaded >= 0) {
+                                val message = if (uploaded > 0)
+                                    "클라우드 연결 완료\n기존 보고서 ${uploaded}건 업로드 완료"
+                                else "클라우드 연결 완료\n기존 보고서는 이미 동기화됐거나 기록이 없습니다."
+                                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                            } else {
+                                Toast.makeText(this, "클라우드 연결 완료\n기존 기록 업로드 실패: ${syncError}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    } else {
+                        runOnUiThread {
+                            AlertDialog.Builder(this).setTitle("로그인 실패")
+                                .setMessage(error.ifBlank { "이메일과 비밀번호를 확인해 주세요." })
+                                .setPositiveButton("확인", null).show()
+                        }
                     }
                 }.start()
             }
