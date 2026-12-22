@@ -145,6 +145,9 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingCallDestination = ""
     private var pendingCallFare: Int? = null
     private var pendingCallFingerprint = ""
+    private var pendingCallInfo: CallInfo? = null
+    private var pendingDetailFinalDecisionPassed = false
+    private val rejectedDetailVersions = mutableSetOf<String>()
     private var refreshGestureInProgress = false
     private var automationEnabled = false
 
@@ -1051,6 +1054,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
+            rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
             pendingSince = 0L
@@ -1320,18 +1324,9 @@ class CallAccessibilityService : AccessibilityService() {
         if (pendingAutoAccept) {
             val now = System.currentTimeMillis()
             if (now - pendingSince > 15000L) {
-                Log.w(TAG_ACTION, "상세 화면 대기 시간 초과. 목록 감지로 복귀합니다.")
-                appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면에서 15초 내 수락 버튼을 찾지 못함")
-                pendingAutoAccept = false
-                pendingSince = 0L
-                pendingDetailAddressCaptured = false
-                pendingDetailAddressAttempts = 0
-                pendingDetailOrigin = ""
-                pendingDetailDestination = ""
-                acceptSearchStartedAtElapsedMs = 0L
-                acceptButtonFoundAtElapsedMs = 0L
-                resetScanState("상세 화면 대기 시간 초과")
-                scheduleNextTick()
+                Log.w(TAG_ACTION, "상세 화면 처리 시간 초과. 수락하지 않고 상세 화면을 닫습니다.")
+                appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면 최종 판정/버튼 처리 15초 초과")
+                closeRejectedDetail(root, "상세 화면 처리 시간 초과")
                 return
             }
 
@@ -1342,27 +1337,74 @@ class CallAccessibilityService : AccessibilityService() {
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
 
-                val bothAddressesFound =
-                    pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()
-                if (bothAddressesFound || pendingDetailAddressAttempts >= 2) {
-                    if (pendingDetailOrigin.isNotBlank() || pendingDetailDestination.isNotBlank()) {
-                        appendAutomationReport(
-                            stage = "DETAIL_ADDRESSES_CAPTURED",
-                            origin = pendingCallOrigin,
-                            destination = pendingCallDestination,
-                            fare = pendingCallFare,
-                            detail = "상세 화면 출발지/목적지 추출",
-                            fingerprint = pendingCallFingerprint,
-                            actualOrigin = pendingActualOrigin,
-                            detailOrigin = pendingDetailOrigin,
-                            detailDestination = pendingDetailDestination
-                        )
-                        Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$pendingDetailOrigin, 상세목적지=$pendingDetailDestination")
-                    } else {
-                        Log.w(TAG_ACTION, "[상세주소] 상세 출발/도착 주소를 2회 확인했지만 추출하지 못함")
-                    }
+                if (pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
+                    appendAutomationReport(
+                        stage = "DETAIL_ADDRESSES_CAPTURED",
+                        origin = pendingCallOrigin,
+                        destination = pendingCallDestination,
+                        fare = pendingCallFare,
+                        detail = "상세 화면 출발지/목적지 추출",
+                        fingerprint = pendingCallFingerprint,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = pendingDetailOrigin,
+                        detailDestination = pendingDetailDestination
+                    )
+                    Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$pendingDetailOrigin, 상세목적지=$pendingDetailDestination")
+                } else if (pendingDetailAddressAttempts >= 3) {
+                    Log.w(TAG_ACTION, "[상세주소] 실제 목적지 추출 실패. 수락하지 않고 닫습니다.")
+                    closeRejectedDetail(root, "상세 목적지 주소 추출 실패")
+                    return
                 }
+            }
+
+            if (!pendingDetailFinalDecisionPassed) {
+                val baseInfo = pendingCallInfo
+                if (baseInfo == null) {
+                    closeRejectedDetail(root, "상세 2차 판정에 필요한 원본 콜 정보 없음")
+                    return
+                }
+
+                val finalInfo = analyzeCallInternal(
+                    root,
+                    allowEmbeddedPopupValues = true,
+                    source = "상세페이지 2차 최종 판정",
+                    baseInfo = baseInfo,
+                    destinationOverride = pendingDetailDestination
+                )
+                if (finalInfo == null || !finalInfo.decision.startsWith("수락 후보")) {
+                    val reason = finalInfo?.decision ?: "상세 콜 정보 분석 실패"
+                    Log.w(TAG_ACTION, "상세 2차 판정 탈락: $reason")
+                    appendAutomationReport(
+                        "DETAIL_SECOND_STAGE_REJECTED",
+                        pendingCallOrigin,
+                        pendingDetailDestination,
+                        pendingCallFare,
+                        reason,
+                        "상세주소 기준 최종 판정 탈락. 수락하지 않고 닫기 실행",
+                        pendingCallFingerprint,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = pendingDetailOrigin,
+                        detailDestination = pendingDetailDestination
+                    )
+                    closeRejectedDetail(root, reason)
+                    return
+                }
+
+                pendingDetailFinalDecisionPassed = true
+                appendAutomationReport(
+                    "DETAIL_SECOND_STAGE_ACCEPT_CANDIDATE",
+                    finalInfo.origin,
+                    finalInfo.destination,
+                    finalInfo.fare,
+                    finalInfo.decision,
+                    "상세주소 기준 2차 판정 통과. 이제 수락 버튼을 탐색함",
+                    pendingCallFingerprint,
+                    actualOrigin = pendingActualOrigin,
+                    detailOrigin = pendingDetailOrigin,
+                    detailDestination = pendingDetailDestination
+                )
+                Log.i(TAG_ACTION, "[2차 판정 통과] ${finalInfo.destination}, ${finalInfo.fare}원 / ${finalInfo.decision}")
             }
 
             if (acceptSearchStartedAtElapsedMs <= 0L) {
@@ -1625,6 +1667,8 @@ class CallAccessibilityService : AccessibilityService() {
             pendingCallDestination = info.destination
             pendingCallFare = fare
             pendingCallFingerprint = createFingerprint(info)
+            pendingCallInfo = info
+            pendingDetailFinalDecisionPassed = false
         } else {
             Log.w(TAG_ACTION, "선정 콜 진입 실패: 다음 감지 주기로 넘깁니다.")
             appendAutomationReport(
@@ -1883,6 +1927,8 @@ class CallAccessibilityService : AccessibilityService() {
                     pendingCallDestination = info.destination
                     pendingCallFare = info.fare
                     pendingCallFingerprint = createFingerprint(info)
+                    pendingCallInfo = info
+                    pendingDetailFinalDecisionPassed = false
                     popupActionInProgress = true
                     popupActionSince = pendingSince
                     return true
@@ -2323,6 +2369,79 @@ class CallAccessibilityService : AccessibilityService() {
         }, 350L)
     }
 
+    // 상세 2차 판정 탈락 시 닫고 목록 탐색으로 복귀한다.
+    // 같은 콜/같은 금액은 건너뛰지만 금액이 바뀌면 다시 상세 판정한다.
+    private fun closeRejectedDetail(root: AccessibilityNodeInfo, reason: String) {
+        val info = pendingCallInfo
+        val closeText = findTextNode(root, "닫기")
+        val closeTarget = when {
+            closeText == null -> null
+            closeText.isClickable && closeText.isEnabled -> closeText
+            else -> findClickableAncestor(closeText, root, 0.95f)
+        }
+
+        var closed = closeTarget?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        var closeMethod = if (closed) "상세 닫기 버튼" else ""
+
+        // 닫기 텍스트가 접근성 트리에 없거나 클릭이 실패한 경우 시스템 뒤로가기를 안전망으로 사용한다.
+        if (!closed) {
+            closed = performGlobalAction(GLOBAL_ACTION_BACK)
+            if (closed) closeMethod = "시스템 뒤로가기 안전망"
+        }
+
+        if (!closed) {
+            appendAutomationReport(
+                "DETAIL_CLOSE_FAILED",
+                pendingCallOrigin,
+                pendingDetailDestination,
+                pendingCallFare,
+                reason,
+                "상세 닫기 버튼 및 뒤로가기 동작 실패. 수락은 실행하지 않고 재시도",
+                pendingCallFingerprint
+            )
+            scheduleNextTick()
+            return
+        }
+
+        if (info != null) {
+            if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
+            rejectedDetailVersions.add(detailDecisionVersionKey(info))
+        }
+
+        appendAutomationReport(
+            "DETAIL_REJECTED_CLOSED",
+            pendingCallOrigin,
+            pendingDetailDestination,
+            pendingCallFare,
+            reason,
+            "2차 판정 탈락 콜 닫기 완료: $closeMethod. 동일 금액은 재진입 제외, 금액 변경 시 재판정",
+            pendingCallFingerprint,
+            actualOrigin = pendingActualOrigin,
+            detailOrigin = pendingDetailOrigin,
+            detailDestination = pendingDetailDestination
+        )
+
+        pendingAutoAccept = false
+        pendingSince = 0L
+        pendingDetailAddressCaptured = false
+        pendingDetailAddressAttempts = 0
+        pendingDetailOrigin = ""
+        pendingDetailDestination = ""
+        pendingDetailFinalDecisionPassed = false
+        pendingActualOrigin = ""
+        pendingCallOrigin = ""
+        pendingCallDestination = ""
+        pendingCallFare = null
+        pendingCallFingerprint = ""
+        pendingCallInfo = null
+        acceptSearchStartedAtElapsedMs = 0L
+        acceptButtonFoundAtElapsedMs = 0L
+        activeCallDetectedAtElapsedMs = 0L
+        popupActionInProgress = false
+        resetScanState("상세 2차 판정 탈락 후 닫기")
+        scheduleNextTick()
+    }
+
     // --------------------------------------------------
     // 수락 성공 즉시 자동화 종료
     // --------------------------------------------------
@@ -2697,6 +2816,8 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingCallDestination = popupInfo.destination
                 pendingCallFare = popupInfo.fare
                 pendingCallFingerprint = createFingerprint(popupInfo)
+                pendingCallInfo = popupInfo
+                pendingDetailFinalDecisionPassed = false
                 appendAutomationReport(
                     "CANDIDATE_SELECTED",
                     popupInfo.origin,
@@ -2822,6 +2943,8 @@ class CallAccessibilityService : AccessibilityService() {
             pendingCallDestination = currentInfo.destination
             pendingCallFare = currentFare
             pendingCallFingerprint = createFingerprint(currentInfo)
+            pendingCallInfo = currentInfo
+            pendingDetailFinalDecisionPassed = false
 
             resetScanState("최고 금액 콜 선택 완료")
             scheduleNextTick()
@@ -3612,25 +3735,40 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** 하단 일반 콜카드 전용 진입점. 기존 일반 텍스트 추출 규칙을 유지한다. */
-    private fun analyzeLowerCallCard(card: AccessibilityNodeInfo): CallInfo? =
-        analyzeCallInternal(card, allowEmbeddedPopupValues = false, source = "하단 콜카드")
+    /** 목록에서는 등록 그룹에 해당하는지 확인하고 최종 조건은 상세페이지에서 판정한다. */
+    private fun analyzeLowerCallCard(card: AccessibilityNodeInfo): CallInfo? {
+        val info = analyzeCallInternal(
+            card, allowEmbeddedPopupValues = false,
+            source = "하단 콜카드 1차 진입 판정", entryOnly = true
+        ) ?: return null
+        return info.takeUnless { isRejectedDetailVersion(it) }
+    }
 
-    /** 상단 팝업 전용 진입점. 팝업 결합 텍스트 추출 규칙을 사용한다. */
-    private fun analyzeTopPopup(popup: AccessibilityNodeInfo): CallInfo? =
-        analyzeCallInternal(popup, allowEmbeddedPopupValues = true, source = "상단 팝업")
+    /** 상단 팝업도 목록과 동일하게 1차 진입 여부만 판정한다. */
+    private fun analyzeTopPopup(popup: AccessibilityNodeInfo): CallInfo? {
+        val info = analyzeCallInternal(
+            popup, allowEmbeddedPopupValues = true,
+            source = "상단 팝업 1차 진입 판정", entryOnly = true
+        ) ?: return null
+        return info.takeUnless { isRejectedDetailVersion(it) }
+    }
 
     /** 두 화면 경로가 공유하는 최종 콜 조건 판정 엔진. */
     private fun analyzeCallInternal(
         card: AccessibilityNodeInfo,
         allowEmbeddedPopupValues: Boolean = false,
-        source: String = "하단 콜카드"
+        source: String = "하단 콜카드",
+        entryOnly: Boolean = false,
+        baseInfo: CallInfo? = null,
+        destinationOverride: String? = null
     ): CallInfo? {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
 
-        val hasFareValue = if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items)
-        val hasDistanceValue = if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items)
+        val hasFareValue = baseInfo != null ||
+            if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items)
+        val hasDistanceValue = baseInfo != null ||
+            if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items)
         if (!hasFareValue || !hasDistanceValue) {
             appendAutomationReport(
                 stage = "PARSE_INCOMPLETE",
@@ -3649,9 +3787,9 @@ class CallAccessibilityService : AccessibilityService() {
         val cardBounds = Rect()
         card.getBoundsInScreen(cardBounds)
 
-        val isAffiliate = allText.contains("제휴")
-        val hasWaypoint = allText.contains("경유")
-        val isRecommendedFare = allText.contains("추천가")
+        val isAffiliate = baseInfo?.isAffiliate ?: allText.contains("제휴")
+        val hasWaypoint = baseInfo?.hasWaypoint ?: allText.contains("경유")
+        val isRecommendedFare = baseInfo?.isRecommendedFare ?: allText.contains("추천가")
 
         val exactFareText = items.map { it.text.trim() }.firstOrNull {
             Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it)
@@ -3664,7 +3802,7 @@ class CallAccessibilityService : AccessibilityService() {
         } else null
         val fareText = exactFareText ?: embeddedFareText
 
-        val fare = fareText
+        val fare = baseInfo?.fare ?: fareText
             ?.replace(",", "")
             ?.replace("원", "")
             ?.toIntOrNull()
@@ -3678,7 +3816,7 @@ class CallAccessibilityService : AccessibilityService() {
                     .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
             }
         } else null
-        val distance = exactDistance ?: embeddedDistance.orEmpty()
+        val distance = baseInfo?.distance ?: exactDistance ?: embeddedDistance.orEmpty()
 
         // 팝업의 '도착' 라벨 자체나 한 글자짜리 조각을 목적지로 오인하지 않는다.
         // 실제 목적지 값은 보통 도착 라벨 오른쪽 같은 행에 배치되므로 좌표 관계를 우선 사용한다.
@@ -3735,13 +3873,16 @@ class CallAccessibilityService : AccessibilityService() {
             Regex("""도착\s*[:：]\s*(.+)""").find(normalizedItemText(item))
                 ?.groupValues?.get(1)?.trim()?.takeIf { it.length >= 2 }
         }
-        val destination = popupDestination
+        val parsedDestination = popupDestination
             ?: destinationByLabelPosition
             ?: locationCandidates.maxByOrNull { normalizedItemText(it).length }
                 ?.let { normalizedItemText(it) }
                 .orEmpty()
+        val destination = destinationOverride?.takeIf { it.isNotBlank() }
+            ?: baseInfo?.destination
+            ?: parsedDestination
 
-        val origin = currentOrigin
+        val origin = baseInfo?.origin ?: currentOrigin
         val settings = decisionSettings
 
         val excludeAffiliate = settings.excludeAffiliate
@@ -3966,6 +4107,12 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         val decision = when {
+            entryOnly && ruleConflict != null ->
+                "제외: 목적지 규칙 충돌 ($ruleConflict)"
+            entryOnly && matchedRule != null ->
+                "수락 후보: 등록 그룹 일치 - 상세 확인"
+            entryOnly ->
+                "제외: 등록된 목적지 그룹 불일치"
             actualDistanceKm == null ->
                 "제외: 콜 거리 확인 실패"
 
@@ -4059,6 +4206,12 @@ class CallAccessibilityService : AccessibilityService() {
     // --------------------------------------------------
     // 콜 중복 확인
     // --------------------------------------------------
+
+    private fun detailDecisionVersionKey(info: CallInfo): String =
+        createFingerprint(info) + "|fare=" + (info.fare ?: -1)
+
+    private fun isRejectedDetailVersion(info: CallInfo): Boolean =
+        detailDecisionVersionKey(info) in rejectedDetailVersions
 
     private fun createFingerprint(info: CallInfo): String {
         val origin = info.origin.replace(" ", "").trim()
