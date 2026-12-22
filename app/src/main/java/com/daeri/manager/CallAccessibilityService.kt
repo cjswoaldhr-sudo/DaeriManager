@@ -1281,6 +1281,7 @@ class CallAccessibilityService : AccessibilityService() {
             .filterNot { it.isWhitespace() }
 
         return when {
+            normalized.contains("배정완료된콜입니다") -> "배정 완료된 콜입니다"
             normalized.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
             normalized.contains("취소된콜입니다") -> "취소된 콜입니다"
             else -> null
