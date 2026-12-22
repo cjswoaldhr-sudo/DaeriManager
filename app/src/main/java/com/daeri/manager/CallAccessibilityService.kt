@@ -202,6 +202,8 @@ class CallAccessibilityService : AccessibilityService() {
     // 최초 감지 시각은 5분 동안 보관해 최종 판정까지 걸린 시간을 계산한다.
     private val trackingDuration = 5 * 60 * 1000L
     private var activeCallDetectedAtElapsedMs = 0L
+    // 하단 콜카드 감지 상태가 바뀔 때만 진단을 남겨 150ms 반복 루프의 로그 폭증을 막는다.
+    private var lastLowerCardScanDiagnosticSignature = ""
     // 상세화면 수락 버튼 탐색 및 클릭 구간별 처리시간 측정
     private var acceptSearchStartedAtElapsedMs = 0L
     private var acceptButtonFoundAtElapsedMs = 0L
@@ -1261,6 +1263,52 @@ class CallAccessibilityService : AccessibilityService() {
         stopOverlayParams = null
     }
 
+    // 하단 목록에서 콜카드 노드를 찾았는지, 찾았다면 어떤 텍스트가 보였는지 상태 변화만 기록한다.
+    // 자동화 판정보고서의 콜별 최종 결과와 분리된 통합 진단 로그 전용 기록이다.
+    private fun recordLowerCardScanDiagnostic(
+        root: AccessibilityNodeInfo,
+        cards: List<AccessibilityNodeInfo>
+    ) {
+        val summaries = mutableListOf<String>()
+        if (cards.isNotEmpty()) {
+            cards.take(5).forEachIndexed { index, card ->
+                val items = mutableListOf<TextItem>()
+                collectTextItems(card, items)
+                val summary = items.map { it.text.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" | ")
+                    .take(500)
+                summaries.add("카드" + (index + 1) + "=" + summary)
+            }
+        } else {
+            val items = mutableListOf<TextItem>()
+            collectTextItems(root, items)
+            summaries.add(
+                "화면텍스트=" + items.map { it.text.trim() }
+                    .filter { it.length >= 2 }
+                    .distinct()
+                    .take(45)
+                    .joinToString(" | ")
+                    .take(1200)
+            )
+        }
+
+        val state = if (cards.isEmpty()) "하단 콜카드 노드 발견 0건" else "하단 콜카드 노드 발견 " + cards.size + "건"
+        val detail = state + "; " + summaries.joinToString("; ")
+        val signature = detail.hashCode().toString()
+        if (signature == lastLowerCardScanDiagnosticSignature) return
+        lastLowerCardScanDiagnosticSignature = signature
+
+        appendAutomationReport(
+            stage = "LOWER_CARD_SCAN",
+            decision = state,
+            detail = detail,
+            fingerprint = "LOWER_CARD_SCAN|" + signature,
+            source = "하단 목록 감지"
+        )
+    }
+
     // --------------------------------------------------
     // 자동화 반복 실행
     // --------------------------------------------------
@@ -1477,6 +1525,7 @@ class CallAccessibilityService : AccessibilityService() {
         // 기존 5회 새로고침 및 왕복 전체 스캔을 제거하고 매 주기 현재 화면을 바로 판정한다.
         val cards = mutableListOf<AccessibilityNodeInfo>()
         findCallCards(root, cards)
+        recordLowerCardScanDiagnostic(root, cards)
 
         val instantMode = isInstantStrategy()
 
@@ -1495,7 +1544,24 @@ class CallAccessibilityService : AccessibilityService() {
 
         cards.forEach { card ->
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCard(card) ?: return@forEach
+            val info = analyzeLowerCallCard(card)
+            if (info == null) {
+                val items = mutableListOf<TextItem>()
+                collectTextItems(card, items)
+                val rawText = items.map { it.text.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" | ")
+                    .take(700)
+                appendAutomationReport(
+                    stage = "LOWER_CARD_ANALYSIS_NULL",
+                    decision = "카드 노드는 발견했지만 1차 분석 결과가 null",
+                    detail = "원문=" + rawText + "; 필수정보 누락 또는 이미 거절한 동일 콜 버전일 수 있음",
+                    fingerprint = "LOWER_CARD_ANALYSIS_NULL|" + rawText.hashCode(),
+                    source = "하단 목록 분석"
+                )
+                return@forEach
+            }
             val fingerprint = createFingerprint(info)
 
             // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
@@ -1623,6 +1689,16 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         if (!card.isEnabled) {
+            appendAutomationReport(
+                stage = "LOWER_CARD_NOT_ENABLED",
+                origin = info.origin,
+                destination = info.destination,
+                fare = fare,
+                decision = info.decision,
+                detail = "1차 판정 통과 후 선택된 콜카드 노드가 비활성 상태라 클릭하지 못함",
+                fingerprint = createFingerprint(info),
+                source = "하단 목록 클릭"
+            )
             refreshCallList()
             return
         }
@@ -3644,6 +3720,9 @@ class CallAccessibilityService : AccessibilityService() {
     private val reportCollapseStages = setOf(
         "CALL_DECISION",
         "PARSE_INCOMPLETE",
+        "LOWER_CARD_SCAN",
+        "LOWER_CARD_ANALYSIS_NULL",
+        "LOWER_CARD_NOT_ENABLED",
         "CANDIDATE_SELECTED",
         "CANDIDATE_NOT_SELECTED"
     )
