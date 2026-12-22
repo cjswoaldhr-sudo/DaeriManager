@@ -2459,9 +2459,15 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (rememberRejected && info != null) {
-            if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
-            rejectedDetailVersions.add(detailDecisionVersionKey(info))
+        if (info != null) {
+            if (rememberRejected) {
+                if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
+                rejectedDetailVersions.add(detailDecisionVersionKey(info))
+            }
+            // 상단 팝업 fingerprint에는 금액이 없으므로 가격 변경 후 재검토할 수 있게 기존 클릭 기록을 해제한다.
+            if (createFingerprint(info) == lastPopupActionFingerprint) {
+                lastPopupActionFingerprint = ""
+            }
         }
 
         appendAutomationReport(
@@ -3829,9 +3835,9 @@ class CallAccessibilityService : AccessibilityService() {
         collectTextItems(card, items)
 
         val hasFareValue = baseInfo != null ||
-            if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items)
+            (if (allowEmbeddedPopupValues) hasPopupFare(items) else hasFare(items))
         val hasDistanceValue = baseInfo != null ||
-            if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items)
+            (if (allowEmbeddedPopupValues) hasPopupDistance(items) else hasDistance(items))
         if (!hasFareValue || !hasDistanceValue) {
             appendAutomationReport(
                 stage = "PARSE_INCOMPLETE",
