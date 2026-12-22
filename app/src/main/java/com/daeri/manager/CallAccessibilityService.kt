@@ -1373,7 +1373,7 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         // 기존 5회 새로고침 및 왕복 전체 스캔을 제거하고 매 주기 현재 화면을 바로 판정한다.
-        isInstantStrategy()
+        forceInstantStrategyPreference()
         val cards = mutableListOf<AccessibilityNodeInfo>()
         findCallCards(root, cards)
 
@@ -1531,14 +1531,13 @@ class CallAccessibilityService : AccessibilityService() {
         scheduleNextTick()
     }
 
-    /** 상세확인 모드를 제거하고 즉시처리만 사용한다. 이전 설정값도 INSTANT로 고정한다. */
-    private fun isInstantStrategy(): Boolean {
+    /** 이전 버전에 저장된 상세확인 설정을 즉시처리 설정으로 한 번에 정규화한다. */
+    private fun forceInstantStrategyPreference() {
         val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
         val configured = preferences.getString("automationStrategy", "INSTANT") ?: "INSTANT"
         if (!configured.equals("INSTANT", true)) {
             preferences.edit().putString("automationStrategy", "INSTANT").apply()
         }
-        return true
     }
 
     /** longDistanceRules 배열에서 목적지 키워드가 먼저 등장한 규칙일수록 우선순위를 높게 본다. */
@@ -2613,26 +2612,6 @@ class CallAccessibilityService : AccessibilityService() {
 
 
     // --------------------------------------------------
-    // 상세확인 탐색 종료 및 기존 우선순위로 최종 선정
-    // --------------------------------------------------
-
-
-    // --------------------------------------------------
-    // 최고 금액 콜이 있는 화면으로 복귀
-    // --------------------------------------------------
-
-
-    // --------------------------------------------------
-    // 최종 콜 재확인 후 클릭
-    // --------------------------------------------------
-
-
-    // --------------------------------------------------
-    // 목록 스크롤
-    // --------------------------------------------------
-
-
-    // --------------------------------------------------
     // 새로고침
     // --------------------------------------------------
 
@@ -2729,7 +2708,7 @@ class CallAccessibilityService : AccessibilityService() {
 
 
     private fun scheduleNextTick() {
-        // 상세확인 모드를 제거했으므로 즉시처리 주기만 사용한다.
+        // 즉시처리 주기만 사용한다.
         val delayMs = 150L
 
         handler.removeCallbacks(automationRunnable)
