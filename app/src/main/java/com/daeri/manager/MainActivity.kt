@@ -376,16 +376,22 @@ class MainActivity : AppCompatActivity() {
             .setMessage("PC에서도 사용할 이메일과 비밀번호를 입력하세요.")
             .setView(box)
             .setPositiveButton("로그인") { _, _ ->
+                val emailValue = email.text.toString().trim()
+                val passwordValue = password.text.toString()
+                val keyValue = publishable.text.toString().trim()
                 Thread {
-                    preferences.edit().putString("supabase_publishable_key", publishable.text.toString().trim()).apply()
-                    val ok = SupabaseReportSync.signIn(this, email.text.toString().trim(), password.text.toString())
+                    preferences.edit().putString("supabase_publishable_key", keyValue).apply()
+                    val ok = SupabaseReportSync.signIn(this, emailValue, passwordValue)
                     runOnUiThread { Toast.makeText(this, if (ok) "클라우드 연결 완료" else "로그인 실패: 계정 정보를 확인해 주세요.", Toast.LENGTH_LONG).show() }
                 }.start()
             }
             .setNeutralButton("새 계정 만들기") { _, _ ->
+                val emailValue = email.text.toString().trim()
+                val passwordValue = password.text.toString()
+                val keyValue = publishable.text.toString().trim()
                 Thread {
-                    preferences.edit().putString("supabase_publishable_key", publishable.text.toString().trim()).apply()
-                    val ok = SupabaseReportSync.signUp(this, email.text.toString().trim(), password.text.toString())
+                    preferences.edit().putString("supabase_publishable_key", keyValue).apply()
+                    val ok = SupabaseReportSync.signUp(this, emailValue, passwordValue)
                     runOnUiThread { Toast.makeText(this, if (ok) "계정 생성 및 연결 완료" else "계정 생성 실패. 이메일 확인 설정을 확인해 주세요.", Toast.LENGTH_LONG).show() }
                 }.start()
             }.setNegativeButton("취소", null).show()
