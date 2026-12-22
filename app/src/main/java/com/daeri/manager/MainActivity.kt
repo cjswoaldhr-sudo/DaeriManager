@@ -1588,7 +1588,6 @@ class MainActivity : AppCompatActivity() {
         fun matchingStage(stage: String): JSONObject? {
             val itemFingerprint = item.optString("fingerprint")
             val itemFare = item.optInt("fare", -1)
-            val itemOrigin = item.optString("origin").trim().replace(" ", "")
             val itemDestination = item.optString("destination").trim().replace(" ", "")
             return allReports.asSequence()
                 .filter { it.optString("stage") == stage }
