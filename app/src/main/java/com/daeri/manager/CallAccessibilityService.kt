@@ -156,8 +156,6 @@ class CallAccessibilityService : AccessibilityService() {
 
     private var stopOverlay: TextView? = null
     private var stopOverlayParams: WindowManager.LayoutParams? = null
-    private var strategyOverlay: TextView? = null
-    private var strategyOverlayParams: WindowManager.LayoutParams? = null
     private var refreshOverlay: TextView? = null
     private var refreshOverlayParams: WindowManager.LayoutParams? = null
     private var exitTargetOverlay: TextView? = null
@@ -777,12 +775,11 @@ class CallAccessibilityService : AccessibilityService() {
             stopOverlay = button
             stopOverlayParams = params
 
-            // 정지 버튼 크기가 확정되거나 바뀔 때마다 전략 버튼 위치를 다시 맞춘다.
+            // 정지 버튼 크기가 확정되거나 바뀔 때마다 새로고침 버튼 위치를 다시 맞춘다.
             button.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                updateStrategyOverlayPosition()
+                updateRefreshOverlayPosition()
             }
 
-            createStrategyOverlay(savedX, savedY)
             createRefreshOverlay(savedX, savedY)
             updateStopOverlay()
         } catch (e: Exception) {
@@ -880,12 +877,12 @@ class CallAccessibilityService : AccessibilityService() {
     private fun updateRefreshOverlayPosition() {
         val refreshButton = refreshOverlay ?: return
         val refreshParams = refreshOverlayParams ?: return
-        val strategyButton = strategyOverlay ?: return
-        val strategyParams = strategyOverlayParams ?: return
+        val stopButton = stopOverlay ?: return
+        val stopParams = stopOverlayParams ?: return
 
-        var strategyHeight = strategyButton.height
-        if (strategyHeight <= 0) {
-            strategyButton.measure(
+        var stopHeight = stopButton.height
+        if (stopHeight <= 0) {
+            stopButton.measure(
                 android.view.View.MeasureSpec.makeMeasureSpec(
                     0, android.view.View.MeasureSpec.UNSPECIFIED
                 ),
@@ -893,12 +890,12 @@ class CallAccessibilityService : AccessibilityService() {
                     0, android.view.View.MeasureSpec.UNSPECIFIED
                 )
             )
-            strategyHeight = strategyButton.measuredHeight
+            stopHeight = stopButton.measuredHeight
         }
 
         val gap = (8 * resources.displayMetrics.density).toInt()
-        val newX = strategyParams.x
-        val newY = strategyParams.y + strategyHeight + gap
+        val newX = stopParams.x
+        val newY = stopParams.y + stopHeight + gap
         if (refreshParams.x == newX && refreshParams.y == newY) return
 
         refreshParams.x = newX
@@ -1090,7 +1087,6 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun updateStopOverlay() {
-        updateStrategyOverlay()
         stopOverlay?.post {
             val button = stopOverlay ?: return@post
 
@@ -1112,129 +1108,6 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    // --------------------------------------------------
-    // 즉시 / 상세 전략 플로팅 버튼
-    // --------------------------------------------------
-
-    private fun createStrategyOverlay(savedX: Int, savedY: Int) {
-        if (strategyOverlay != null || permanentlyClosed) return
-
-        val button = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            setPadding(14, 8, 14, 8)
-            gravity = Gravity.CENTER
-            isClickable = true
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            elevation = 10f
-            setOnClickListener { toggleAutomationStrategy() }
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = savedX
-            y = savedY + (48 * resources.displayMetrics.density).toInt()
-        }
-
-        try {
-            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            wm.addView(button, params)
-            strategyOverlay = button
-            strategyOverlayParams = params
-            updateStrategyOverlay()
-            updateStrategyOverlayPosition()
-            Log.d(TAG_ACTION, "즉시/상세 전략 플로팅 버튼 표시")
-        } catch (e: Exception) {
-            Log.e(TAG_ACTION, "전략 플로팅 버튼 표시 실패", e)
-        }
-    }
-
-    private fun toggleAutomationStrategy() {
-        val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-        val current = preferences.getString("automationStrategy", "INSTANT") ?: "INSTANT"
-        val next = if (current.equals("SELECTIVE", true)) "INSTANT" else "SELECTIVE"
-
-        preferences.edit()
-            .putString("automationStrategy", next)
-            .apply()
-
-        updateStrategyOverlay()
-        Log.w(
-            TAG_ACTION,
-            "콜 처리 전략 변경: ${if (next == "INSTANT") "즉시 처리" else "상세 확인"}"
-        )
-    }
-
-    private fun updateStrategyOverlay() {
-        strategyOverlay?.post {
-            val button = strategyOverlay ?: return@post
-            val strategy = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-                .getString("automationStrategy", "INSTANT") ?: "INSTANT"
-
-            if (strategy.equals("SELECTIVE", true)) {
-                button.text = "🔎  상세 확인"
-                button.background = GradientDrawable().apply {
-                    setColor(Color.rgb(45, 95, 155))
-                    cornerRadius = 40f
-                    setStroke(2, Color.rgb(135, 185, 245))
-                }
-            } else {
-                button.text = "⚡  즉시 처리"
-                button.background = GradientDrawable().apply {
-                    setColor(Color.rgb(25, 125, 75))
-                    cornerRadius = 40f
-                    setStroke(2, Color.rgb(120, 225, 175))
-                }
-            }
-        }
-    }
-
-    private fun updateStrategyOverlayPosition() {
-        val strategyButton = strategyOverlay ?: return
-        val strategyParams = strategyOverlayParams ?: return
-        val stopButton = stopOverlay ?: return
-        val stopParams = stopOverlayParams ?: return
-
-        // 정지 버튼이 아직 그려지기 전(높이 0)이면 직접 크기를 재서 겹침을 막는다.
-        var stopHeight = stopButton.height
-        if (stopHeight <= 0) {
-            stopButton.measure(
-                android.view.View.MeasureSpec.makeMeasureSpec(
-                    0, android.view.View.MeasureSpec.UNSPECIFIED
-                ),
-                android.view.View.MeasureSpec.makeMeasureSpec(
-                    0, android.view.View.MeasureSpec.UNSPECIFIED
-                )
-            )
-            stopHeight = stopButton.measuredHeight
-        }
-
-        val gap = (8 * resources.displayMetrics.density).toInt()
-        val newX = stopParams.x
-        val newY = stopParams.y + stopHeight + gap
-
-        // 위치가 그대로면 다시 그리지 않는다.
-        if (strategyParams.x == newX && strategyParams.y == newY) return
-
-        strategyParams.x = newX
-        strategyParams.y = newY
-
-        try {
-            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            wm.updateViewLayout(strategyButton, strategyParams)
-        } catch (e: Exception) {
-            Log.e(TAG_ACTION, "전략 버튼 위치 동기화 실패", e)
-        }
-        updateRefreshOverlayPosition()
-    }
-
     private fun removeStopOverlay() {
         val wm = getSystemService(WINDOW_SERVICE) as WindowManager
 
@@ -1248,17 +1121,6 @@ class CallAccessibilityService : AccessibilityService() {
         }
         refreshOverlay = null
         refreshOverlayParams = null
-
-        strategyOverlay?.let { button ->
-            try {
-                wm.removeViewImmediate(button)
-                Log.d(TAG_ACTION, "전략 플로팅 버튼 제거 성공")
-            } catch (e: Exception) {
-                Log.e(TAG_ACTION, "전략 플로팅 버튼 제거 실패", e)
-            }
-        }
-        strategyOverlay = null
-        strategyOverlayParams = null
 
         stopOverlay?.let { button ->
             try {
@@ -1788,13 +1650,10 @@ class CallAccessibilityService : AccessibilityService() {
         scheduleNextTick()
     }
 
-    /** 사용자가 플로팅 버튼에서 직접 선택한 콜 처리 전략. */
+    /** 상세확인 모드를 제거하고 즉시처리만 사용한다. 이전 설정값도 INSTANT로 고정한다. */
     private fun isInstantStrategy(): Boolean {
         val preferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
         val configured = preferences.getString("automationStrategy", "INSTANT") ?: "INSTANT"
-        if (configured.equals("SELECTIVE", true)) return false
-
-        // 이전 버전의 AUTO 값은 시간대에 따라 바뀌지 않도록 즉시 모드로 전환한다.
         if (!configured.equals("INSTANT", true)) {
             preferences.edit().putString("automationStrategy", "INSTANT").apply()
         }
@@ -3381,12 +3240,8 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun scheduleNextTick() {
-        // 즉시처리 모드는 150ms, 상세확인 모드는 400ms 간격으로 고정한다.
-        val delayMs = if (isInstantStrategy()) {
-            150L
-        } else {
-            400L
-        }
+        // 상세확인 모드를 제거했으므로 즉시처리 주기만 사용한다.
+        val delayMs = 150L
 
         handler.removeCallbacks(automationRunnable)
 
