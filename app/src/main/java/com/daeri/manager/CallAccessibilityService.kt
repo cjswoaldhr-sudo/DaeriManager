@@ -1753,6 +1753,26 @@ class CallAccessibilityService : AccessibilityService() {
             captureTopPopupDiagnostics(popupNode, null, "팝업 노드 발견, 정보 분석 실패")
             return true
         }
+        // 상세 2차 판정에서 이미 탈락한 동일 콜이면 재진입하지 않는다.
+        // 현재 동작은 팝업 X를 누르지 않고 재상세 진입만 차단하므로 이 상황을 별도 기록한다.
+        val fingerprint = createFingerprint(info)
+        if (isRejectedDetailVersion(info)) {
+            val afterDetailCloseMs =
+                if (lastDetailRejectedPopupFingerprint == fingerprint && lastDetailClosedAtElapsedMs > 0L) {
+                    (SystemClock.elapsedRealtime() - lastDetailClosedAtElapsedMs).coerceAtLeast(0L)
+                } else -1L
+            val detail = if (afterDetailCloseMs >= 0L) {
+                "상세페이지 닫기 후 동일 상단 팝업이 다시 감지됨. 재상세 진입 방지로 분석 후 차단, X는 누르지 않음. 상세 닫기→재감지=${afterDetailCloseMs}ms"
+            } else {
+                "이전에 상세 2차 판정에서 탈락한 동일 콜이므로 재상세 진입 차단. X 동작은 실행하지 않음"
+            }
+            appendAutomationReport(
+                "POPUP_BLOCKED_AFTER_DETAIL_REJECTION",
+                info.origin, info.destination, info.fare, info.decision, detail, fingerprint
+            )
+            return true
+        }
+
         // 상단 팝업 목적지가 한 글자 이하라면 정상 인식으로 간주하지 않는다.
         // 잘못 추출한 목적지를 근거로 자동수락/닫기 동작이 실행되는 것을 차단한다.
         if (info.destination.trim().length < 2) {
@@ -3881,7 +3901,7 @@ class CallAccessibilityService : AccessibilityService() {
             popup, allowEmbeddedPopupValues = true,
             source = "상단 팝업 1차 진입 판정", entryOnly = true
         ) ?: return null
-        return info.takeUnless { isRejectedDetailVersion(it) }
+        return info
     }
 
     /** 두 화면 경로가 공유하는 최종 콜 조건 판정 엔진. */
