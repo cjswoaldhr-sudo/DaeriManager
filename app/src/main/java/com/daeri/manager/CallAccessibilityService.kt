@@ -4109,7 +4109,7 @@ class CallAccessibilityService : AccessibilityService() {
                     .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
             }
         } else null
-        val distance = baseInfo?.distance ?: exactDistance ?: embeddedDistance.orEmpty()
+        val distance = baseInfo?.distance?.takeIf { it.isNotBlank() } ?: exactDistance ?: embeddedDistance.orEmpty()
 
         // 팝업의 '도착' 라벨 자체나 한 글자짜리 조각을 목적지로 오인하지 않는다.
         // 실제 목적지 값은 보통 도착 라벨 오른쪽 같은 행에 배치되므로 좌표 관계를 우선 사용한다.
