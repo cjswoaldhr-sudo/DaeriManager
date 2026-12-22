@@ -4103,34 +4103,22 @@ class CallAccessibilityService : AccessibilityService() {
                 .filter { it.isNotBlank() }
         }
 
-        // 1차는 상세 진입 여부만 결정한다. 최소금액/거리/최종 적용 규칙은
-        // 상세주소를 확보한 2차에서만 계산하고 CALL_DECISION 보고서도 2차에서만 남긴다.
+        // 1차에서는 블랙리스트와 제휴콜 제외만 적용한다.
+        // 그 외 일반 콜은 목적지 그룹/금액/거리와 관계없이 모두 상세페이지로 진입시킨다.
+        // 상세주소를 확보한 뒤 2차에서 그룹·최소금액·거리 등 전체 조건을 최종 판정한다.
         if (entryOnly) {
-            val entryApplicableRules = originSpecificRules + defaultRules
-            val hasRegisteredDestinationGroup = entryApplicableRules.any { rule ->
-                rule.destination.isBlank() ||
-                    destinationKeywords(rule.destination).any { keyword ->
-                        normalizedDestination.contains(keyword)
-                    }
-            }
-
             val entryDecision = when {
                 matchedBlacklistWord != null ->
                     "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
                 isAffiliate && excludeAffiliate ->
                     "제외: 제휴 콜 (1차 상세 진입 차단)"
-                hasWaypoint || (isRecommendedFare && recommendedFareEnabled) ->
-                    "수락 후보: 경유/추천가 우선 상세 확인"
-                hasRegisteredDestinationGroup ->
-                    "수락 후보: 등록 그룹 일치 - 상세 확인"
                 else ->
-                    "제외: 등록된 목적지 그룹 불일치"
+                    "수락 후보: 일반 콜 상세 확인"
             }
 
             Log.d(
                 TAG_RESULT,
-                "[1차 진입 게이트] 출처=$source, 목적지=$destination, " +
-                    "결과=$entryDecision, 등록그룹일치=$hasRegisteredDestinationGroup"
+                "[1차 진입 게이트] 출처=$source, 목적지=$destination, 결과=$entryDecision"
             )
 
             return CallInfo(
