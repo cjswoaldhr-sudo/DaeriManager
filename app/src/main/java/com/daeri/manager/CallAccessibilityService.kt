@@ -1279,7 +1279,7 @@ class CallAccessibilityService : AccessibilityService() {
             event.contentDescription?.toString()?.let { append(it).append(' ') }
         }
         val normalized = allText
-            .replace('\\u00A0', ' ')
+            .replace('\u00A0', ' ')
             .filterNot { it.isWhitespace() }
 
         return when {
@@ -1354,7 +1354,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         collect(root)
         val normalized = allText.toString()
-            .replace('\\u00A0', ' ')
+            .replace('\u00A0', ' ')
             .filterNot { it.isWhitespace() }
 
         return when {
