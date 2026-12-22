@@ -1840,6 +1840,7 @@ class CallAccessibilityService : AccessibilityService() {
                     // 팝업 본체 클릭 실패 시에도 같은 콜이 깔린 하단 카드를 대신 누르지 않는다.
                     return true
                 }
+            }
         // 상단 팝업이 화면에 있는 동안은 하단의 동일 콜카드를 자동 처리하지 않는다.
         return true
     }
