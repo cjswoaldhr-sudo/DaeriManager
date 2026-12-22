@@ -232,6 +232,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var popupActionInProgress = false
     private var popupActionSince = 0L
     private var popupCloseGestureInProgress = false
+    // 상세 닫기 애니메이션이 끝나기 전에 목록을 다시 누르지 않도록 잠깐 대기한다.
+    private var detailCloseWaitUntilElapsedMs = 0L
 
     private fun resetScanState(reason: String) {
         if (scanPhase != null || scanCandidates.isNotEmpty()) {
@@ -483,8 +485,10 @@ class CallAccessibilityService : AccessibilityService() {
 
         processCallList(root)
 
-        // 상세 화면에서 수락 대기 중이면 상단 팝업 감지가 수락 처리를 방해하지 않도록 건너뛴다.
-        if (automationEnabled && !pendingAutoAccept) inspectTopPopup(root, allowAction = true)
+        // 상세 처리/닫기 전환 중에는 상단 팝업을 새 콜로 오인하지 않는다.
+        if (automationEnabled && !pendingAutoAccept && detailCloseWaitUntilElapsedMs <= 0L) {
+            inspectTopPopup(root, allowAction = true)
+        }
 
         if (automationEnabled && !automationScheduled) {
             automationScheduled = true
@@ -1320,13 +1324,24 @@ class CallAccessibilityService : AccessibilityService() {
 
         updateCurrentOrigin(root)
 
+        if (detailCloseWaitUntilElapsedMs > 0L) {
+            if (SystemClock.elapsedRealtime() < detailCloseWaitUntilElapsedMs) {
+                scheduleNextTick()
+                return
+            }
+            detailCloseWaitUntilElapsedMs = 0L
+        }
+
         // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
             val now = System.currentTimeMillis()
             if (now - pendingSince > 15000L) {
                 Log.w(TAG_ACTION, "상세 화면 처리 시간 초과. 수락하지 않고 상세 화면을 닫습니다.")
                 appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면 최종 판정/버튼 처리 15초 초과")
-                closeRejectedDetail(root, "상세 화면 처리 시간 초과")
+                closeRejectedDetail(
+                    root, "상세 화면 처리 시간 초과",
+                    rememberRejected = !pendingDetailFinalDecisionPassed
+                )
                 return
             }
 
@@ -2371,7 +2386,11 @@ class CallAccessibilityService : AccessibilityService() {
 
     // 상세 2차 판정 탈락 시 닫고 목록 탐색으로 복귀한다.
     // 같은 콜/같은 금액은 건너뛰지만 금액이 바뀌면 다시 상세 판정한다.
-    private fun closeRejectedDetail(root: AccessibilityNodeInfo, reason: String) {
+    private fun closeRejectedDetail(
+        root: AccessibilityNodeInfo,
+        reason: String,
+        rememberRejected: Boolean = true
+    ) {
         val info = pendingCallInfo
         val closeText = findTextNode(root, "닫기")
         val closeTarget = when {
@@ -2403,7 +2422,7 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (info != null) {
+        if (rememberRejected && info != null) {
             if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
             rejectedDetailVersions.add(detailDecisionVersionKey(info))
         }
@@ -2428,6 +2447,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailOrigin = ""
         pendingDetailDestination = ""
         pendingDetailFinalDecisionPassed = false
+        detailCloseWaitUntilElapsedMs = SystemClock.elapsedRealtime() + 650L
         pendingActualOrigin = ""
         pendingCallOrigin = ""
         pendingCallDestination = ""
@@ -2464,6 +2484,8 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailAddressAttempts = 0
         pendingDetailOrigin = ""
         pendingDetailDestination = ""
+        pendingDetailFinalDecisionPassed = false
+        pendingCallInfo = null
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
         refreshGestureInProgress = false
