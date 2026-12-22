@@ -396,7 +396,11 @@ class MainActivity : AppCompatActivity() {
                                 else "클라우드 연결 완료\n기존 보고서는 이미 동기화됐거나 기록이 없습니다."
                                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                             } else {
-                                Toast.makeText(this, "클라우드 연결 완료\n기존 기록 업로드 실패: ${syncError}", Toast.LENGTH_LONG).show()
+                                AlertDialog.Builder(this)
+                                    .setTitle("기존 기록 업로드 실패")
+                                    .setMessage("클라우드 로그인은 성공했지만 기존 기록 전송이 거부됐습니다.\n\n오류 내용:\n${syncError.ifBlank { "서버 응답을 확인할 수 없습니다." }}")
+                                    .setPositiveButton("확인", null)
+                                    .show()
                             }
                         }
                     } else {
