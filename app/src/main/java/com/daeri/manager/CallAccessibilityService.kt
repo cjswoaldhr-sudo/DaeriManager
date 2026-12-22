@@ -1590,6 +1590,10 @@ class CallAccessibilityService : AccessibilityService() {
         val candidates = mutableListOf<AutomationCandidate>()
 
         cards.forEach { card ->
+            val signature = lowerCardContentSignature(card)
+            if (signature.isNotBlank() && lowerCardAnalysisCache.containsKey(signature)) {
+                return@forEach
+            }
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeLowerCallCardOnce(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
@@ -2740,6 +2744,10 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 현재 화면에 보이는 하단 콜을 빠짐없이 판정한다.
         cards.forEachIndexed { index, card ->
+            val signature = lowerCardContentSignature(card)
+            if (signature.isNotBlank() && lowerCardAnalysisCache.containsKey(signature)) {
+                return@forEachIndexed
+            }
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeLowerCallCardOnce(card) ?: return@forEachIndexed
             val fingerprint = createFingerprint(info)
