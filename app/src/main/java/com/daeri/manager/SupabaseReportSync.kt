@@ -42,14 +42,57 @@ object SupabaseReportSync {
         } finally{c?.disconnect()}
     }
     private fun save(context:Context,result:JSONObject,email:String):Boolean {
-        val token=result.optString("access_token");val uid=result.optJSONObject("user")?.optString("id").orEmpty()
+        val p=context.getSharedPreferences(PREF,Context.MODE_PRIVATE)
+        val token=result.optString("access_token")
+        val uid=result.optJSONObject("user")?.optString("id")
+            ?.takeIf { it.isNotBlank() }
+            ?: p.getString("supabase_user_id","").orEmpty()
         if(token.isBlank()||uid.isBlank()) {
             lastError = "Supabase 응답에 로그인 토큰이 없습니다. Confirm email 설정이 저장됐는지 확인해 주세요."
             return false
         }
-        context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putString("supabase_access_token",token)
-            .putString("supabase_user_id",uid).putString("supabase_email",email).apply()
+        val refreshToken=result.optString("refresh_token")
+            .takeIf { it.isNotBlank() }
+            ?: p.getString("supabase_refresh_token","").orEmpty()
+        val expiresIn=result.optLong("expires_in",3600L).coerceAtLeast(60L)
+        p.edit()
+            .putString("supabase_access_token",token)
+            .putString("supabase_refresh_token",refreshToken)
+            .putLong("supabase_token_expires_at",System.currentTimeMillis()+expiresIn*1000L)
+            .putString("supabase_user_id",uid)
+            .putString("supabase_email",email.ifBlank { p.getString("supabase_email","").orEmpty() })
+            .apply()
         return true
+    }
+
+    /**
+     * Supabase access token 만료 전에 refresh token으로 자동 갱신한다.
+     * 갱신 시 Supabase가 새 refresh token을 발급하면 함께 저장한다.
+     */
+    @Synchronized
+    fun ensureValidSession(context:Context):Boolean {
+        val p=context.getSharedPreferences(PREF,Context.MODE_PRIVATE)
+        val access=p.getString("supabase_access_token","").orEmpty()
+        if(access.isBlank()) {
+            lastError="저장된 로그인 정보가 없습니다. 최초 1회 로그인해 주세요."
+            return false
+        }
+        val expiresAt=p.getLong("supabase_token_expires_at",0L)
+        if(expiresAt>System.currentTimeMillis()+120_000L) return true
+
+        val refresh=p.getString("supabase_refresh_token","").orEmpty()
+        if(refresh.isBlank()) {
+            lastError="기존 로그인 정보에는 자동 갱신용 토큰이 없습니다. 업데이트 후 최초 1회 다시 로그인해 주세요."
+            return false
+        }
+        val email=p.getString("supabase_email","").orEmpty()
+        val result=call(
+            context,
+            "/auth/v1/token?grant_type=refresh_token",
+            "POST",
+            JSONObject().put("refresh_token",refresh)
+        ) ?: return false
+        return save(context,result,email)
     }
     fun signIn(context:Context,email:String,password:String):Boolean {
         if(email.isBlank()||password.isBlank())return false
@@ -73,6 +116,10 @@ object SupabaseReportSync {
     }
 
     fun upload(context:Context,report:JSONObject) {
+        if(!ensureValidSession(context)) {
+            Log.w("SupabaseReportSync","자동 업로드 보류: $lastError")
+            return
+        }
         val p=context.getSharedPreferences(PREF,Context.MODE_PRIVATE)
         val token=p.getString("supabase_access_token",null)?:return
         val uid=p.getString("supabase_user_id",null)?:return
@@ -84,6 +131,7 @@ object SupabaseReportSync {
      * 배열 INSERT는 PostgREST에서 한 트랜잭션으로 처리하고, 성공한 경우에만 완료 표시한다.
      */
     fun uploadHistorical(context:Context,reports:JSONArray):Int {
+        if(!ensureValidSession(context)) return -1
         val p=context.getSharedPreferences(PREF,Context.MODE_PRIVATE)
         val token=p.getString("supabase_access_token",null)?:run {
             lastError="로그인 토큰이 없습니다."; return -1
