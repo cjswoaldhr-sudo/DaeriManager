@@ -1945,6 +1945,8 @@ class CallAccessibilityService : AccessibilityService() {
                     Log.w(TAG_ACTION, "상단 팝업 즉시 전략 콜 선택: ${info.destination}, ${info.fare}원")
                     appendAutomationReport("POPUP_ACCEPT_CLICKED", info.origin, info.destination, info.fare,
                         info.decision, "상단 팝업 선택 클릭 성공, 대상=$clickTarget", fingerprint)
+                    // 팝업은 상세페이지 뒤에 가려지므로 상세 진입 전 팝업 감지 구간을 종료한다.
+                    activePopupFirstDetectedAtElapsedMs = 0L
                     pendingAutoAccept = true
                     pendingSince = System.currentTimeMillis()
                     pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
