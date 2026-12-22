@@ -5,7 +5,7 @@
 <section id="login" class="panel hidden" style="max-width:440px;margin:30px auto"><h2>보고서 로그인</h2><input id="email" type="email" placeholder="이메일"><input id="password" type="password" placeholder="비밀번호"><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="signin">로그인</button><button id="signup" type="button" style="background:#e8f2ff;color:#246bce">새 계정 만들기</button></div><p id="message" class="muted"></p></section>
 <section id="dashboard" class="hidden"><div class="top"><div><h2>자동화 판정보고서</h2><p class="muted">새 기록은 15초마다 자동 갱신됩니다.</p></div><button id="refresh">새로고침</button></div><div class="stats"><div class="stat">전체 기록<div class="num" id="total">0</div></div><div class="stat">수락 후보<div class="num" id="accepted">0</div></div><div class="stat">제외<div class="num" id="rejected">0</div></div></div><div id="reports" class="reports"></div></section></main>
 <script>
-const URL='https://ntpcxiilwsxwbfcnrmcd.supabase.co';const $=id=>document.getElementById(id);let db=null;
+const SUPABASE_URL='https://ntpcxiilwsxwbfcnrmcd.supabase.co';const $=id=>document.getElementById(id);let db=null;
 function init(){
  const k=localStorage.getItem('sbkey');
  $('setup').classList.toggle('hidden',!!k);
@@ -19,7 +19,7 @@ function init(){
   return;
  }
  try{
-  db=window.supabase.createClient('https://ntpcxiilwsxwbfcnrmcd.supabase.co',k);
+  db=window.supabase.createClient(SUPABASE_URL,k);
   $('setupMessage').textContent='';
   db.auth.getSession().then(({data,error})=>{
    if(error) throw error;
