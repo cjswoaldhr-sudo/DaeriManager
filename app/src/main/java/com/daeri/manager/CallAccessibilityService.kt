@@ -1093,7 +1093,7 @@ class CallAccessibilityService : AccessibilityService() {
         val info = pendingCallInfo
         if (info != null) {
             if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
-            rejectedDetailVersions.add(detailDecisionVersionKey(info))
+            rejectedDetailVersions.add(info)
         }
 
         Log.i(TAG_ACTION, "상세 콜 사용 불가 안내 감지: $unavailableNotice. 수락하지 않고 다음 콜 탐색으로 복귀합니다.")
@@ -2494,7 +2494,7 @@ class CallAccessibilityService : AccessibilityService() {
             lastDetailClosedAtElapsedMs = detailClosedAtElapsedMs
             if (rememberRejected) {
                 if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
-                rejectedDetailVersions.add(detailDecisionVersionKey(info))
+                rejectedDetailVersions.add(info)
             }
             // 상단 팝업 fingerprint에는 금액이 없으므로 가격 변경 후 재검토할 수 있게 기존 클릭 기록을 해제한다.
             if (createFingerprint(info) == lastPopupActionFingerprint) {
