@@ -1260,6 +1260,35 @@ class CallAccessibilityService : AccessibilityService() {
     // 자동화 반복 실행
     // --------------------------------------------------
 
+    // 상세 진입 후 콜이 이미 배정되었거나 취소된 안내가 표시되면 수락 절차를 중단한다.
+    // 공백/줄바꿈 차이는 무시하되, 두 안내 문구의 의미가 모두 일치할 때만 감지한다.
+    private fun detectUnavailableCallNotice(root: AccessibilityNodeInfo): String? {
+        fun normalize(value: CharSequence?): String =
+            value?.toString()
+                ?.replace('\u00A0', ' ')
+                ?.filterNot { it.isWhitespace() }
+                .orEmpty()
+
+        fun search(node: AccessibilityNodeInfo): String? {
+            val combined = normalize(node.text) + normalize(node.contentDescription)
+
+            return when {
+                combined.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
+                combined.contains("취소된콜입니다") -> "취소된 콜입니다"
+                else -> {
+                    for (index in 0 until node.childCount) {
+                        val child = node.getChild(index) ?: continue
+                        val found = search(child)
+                        if (found != null) return found
+                    }
+                    null
+                }
+            }
+        }
+
+        return search(root)
+    }
+
     private fun automationTick() {
         automationScheduled = false
 
@@ -1278,6 +1307,55 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
+            // 다른 기사가 먼저 수락했거나 콜 자체가 취소된 경우 주소 추출/수락을 진행하지 않는다.
+            val unavailableNotice = detectUnavailableCallNotice(root)
+            if (unavailableNotice != null) {
+                val info = pendingCallInfo
+                if (info != null) {
+                    if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
+                    rejectedDetailVersions.add(detailDecisionVersionKey(info))
+                }
+
+                Log.i(TAG_ACTION, "상세 콜 사용 불가 안내 감지: $unavailableNotice. 수락하지 않고 다음 콜 탐색으로 복귀합니다.")
+                appendAutomationReport(
+                    stage = "DETAIL_CALL_UNAVAILABLE",
+                    origin = pendingCallOrigin,
+                    destination = pendingCallDestination,
+                    fare = pendingCallFare,
+                    decision = "제외: $unavailableNotice",
+                    detail = "상세 진입 중 콜이 이미 배정되었거나 취소됨. 수락 시도 없이 상세 처리 상태 초기화",
+                    fingerprint = pendingCallFingerprint,
+                    actualOrigin = pendingActualOrigin,
+                    detailOrigin = pendingDetailOrigin,
+                    detailDestination = pendingDetailDestination
+                )
+
+                pendingAutoAccept = false
+                pendingSince = 0L
+                pendingDetailAddressCaptured = false
+                pendingDetailAddressAttempts = 0
+                pendingDetailEntryAtElapsedMs = 0L
+                pendingDetailAddressReadCostMs = 0L
+                pendingDetailAddressCapturedAtElapsedMs = 0L
+                pendingDetailDecisionCompletedAtElapsedMs = 0L
+                pendingDetailOrigin = ""
+                pendingDetailDestination = ""
+                pendingActualOrigin = ""
+                pendingCallOrigin = ""
+                pendingCallDestination = ""
+                pendingCallFare = null
+                pendingCallFingerprint = ""
+                pendingCallInfo = null
+                pendingDetailFinalDecisionPassed = false
+                acceptSearchStartedAtElapsedMs = 0L
+                acceptButtonFoundAtElapsedMs = 0L
+                activeCallDetectedAtElapsedMs = 0L
+                popupActionInProgress = false
+                resetScanState("상세 콜 사용 불가 안내 감지 후 다음 콜 탐색 복귀")
+                scheduleNextTick()
+                return
+            }
+
             val now = System.currentTimeMillis()
             if (now - pendingSince > 15000L) {
                 Log.w(TAG_ACTION, "상세 화면 처리 시간 초과. 수락하지 않고 상세 화면을 닫습니다.")
