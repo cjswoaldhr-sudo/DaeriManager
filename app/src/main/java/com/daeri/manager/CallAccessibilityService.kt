@@ -1283,7 +1283,8 @@ class CallAccessibilityService : AccessibilityService() {
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
 
-                if (pendingDetailDestination.isNotBlank()) {
+                // 출발지와 목적지를 모두 읽은 경우에만 주소 추출 완료로 처리한다.
+                if (pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
                     pendingDetailAddressCapturedAtElapsedMs = SystemClock.elapsedRealtime()
                     val entryToAddressMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailAddressCapturedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
@@ -1303,8 +1304,12 @@ class CallAccessibilityService : AccessibilityService() {
                     )
                     Log.i(TAG_ACTION, "[상세주소] 실제출발지=$pendingActualOrigin, 상세출발지=$pendingDetailOrigin, 상세목적지=$pendingDetailDestination")
                 } else if (pendingDetailAddressAttempts >= 3) {
-                    Log.w(TAG_ACTION, "[상세주소] 실제 목적지 추출 실패. 수락하지 않고 닫습니다.")
-                    closeRejectedDetail(root, "상세 목적지 주소 추출 실패")
+                    val missing = buildList {
+                        if (pendingDetailOrigin.isBlank()) add("출발지")
+                        if (pendingDetailDestination.isBlank()) add("목적지")
+                    }.joinToString(" 및 ")
+                    Log.w(TAG_ACTION, "[상세주소] $missing 주소 추출 실패. 수락하지 않고 닫습니다.")
+                    closeRejectedDetail(root, "상세 $missing 주소 추출 실패")
                     return
                 }
             }
