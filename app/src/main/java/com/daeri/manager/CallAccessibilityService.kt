@@ -189,6 +189,11 @@ class CallAccessibilityService : AccessibilityService() {
     // 팝업별 분석시간/실패시간은 같은 팝업에서 반복 기록하지 않도록 추적한다.
     private var lastPopupTimingFingerprint = ""
     private var lastPopupFailureTimingSignature = ""
+    // 상단 팝업 최초 감지부터 분석/행동까지 연결 측정
+    private var activePopupFirstDetectedAtElapsedMs = 0L
+    // 상세 닫기 후 같은 팝업의 X를 다시 눌렀는지 추적
+    private var lastDetailRejectedPopupFingerprint = ""
+    private var lastDetailClosedAtElapsedMs = 0L
     // 하단 일반 콜카드의 최초 분석시간은 콜별로 한 번만 보고서에 남긴다.
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
@@ -1688,14 +1693,23 @@ class CallAccessibilityService : AccessibilityService() {
         root: AccessibilityNodeInfo,
         allowAction: Boolean
     ): Boolean {
+        val popupInspectionStartedAtElapsedMs = SystemClock.elapsedRealtime()
         val popupNode = findTopPopupNode(root) ?: run {
             val candidate = findTopPopupCandidateNode(root)
             if (candidate != null) {
+                if (activePopupFirstDetectedAtElapsedMs <= 0L) {
+                    activePopupFirstDetectedAtElapsedMs = popupInspectionStartedAtElapsedMs
+                    appendAutomationReport("POPUP_FIRST_DETECTED", detail = "상단 팝업 운행 표식 최초 감지")
+                }
                 captureTopPopupDiagnostics(candidate, null, "운행 표식으로 상단 팝업 감지; 상세 분석 노드 확정 대기")
                 // '약 ○○분 운행'이 보이는 동안은 하단 콜카드 처리를 절대 허용하지 않는다.
                 return true
             }
             if (hasTopPopupDurationMarker(root)) {
+                if (activePopupFirstDetectedAtElapsedMs <= 0L) {
+                    activePopupFirstDetectedAtElapsedMs = popupInspectionStartedAtElapsedMs
+                    appendAutomationReport("POPUP_FIRST_DETECTED", detail = "상단 팝업 운행 표식 최초 감지(루트 기준)")
+                }
                 captureTopPopupDiagnostics(root, null, "운행 표식 감지; 팝업 정보 영역 확정 대기")
                 // 팝업 표식은 확인됐지만 분석용 노드를 못 찾은 경우도 fail-closed.
                 return true
@@ -1705,14 +1719,23 @@ class CallAccessibilityService : AccessibilityService() {
             lastPopupActionFingerprint = ""
             lastPopupTimingFingerprint = ""
             lastPopupFailureTimingSignature = ""
+            activePopupFirstDetectedAtElapsedMs = 0L
+            lastDetailRejectedPopupFingerprint = ""
+            lastDetailClosedAtElapsedMs = 0L
             popupActionInProgress = false
             return false
         }
-        val popupDetectedAtElapsedMs = SystemClock.elapsedRealtime()
+        if (activePopupFirstDetectedAtElapsedMs <= 0L) {
+            activePopupFirstDetectedAtElapsedMs = popupInspectionStartedAtElapsedMs
+            appendAutomationReport("POPUP_FIRST_DETECTED", detail = "상단 팝업 정보 노드 최초 감지")
+        }
+        val popupDetectedAtElapsedMs = activePopupFirstDetectedAtElapsedMs
+        val popupAnalysisStartedAtElapsedMs = SystemClock.elapsedRealtime()
         val info = analyzeTopPopup(popupNode)
         if (info == null) {
             val analysisFailedAt = SystemClock.elapsedRealtime()
             val failedElapsedMs = (analysisFailedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
+            val analysisAttemptMs = (analysisFailedAt - popupAnalysisStartedAtElapsedMs).coerceAtLeast(0L)
             val failedItems = mutableListOf<TextItem>()
             collectTextItems(popupNode, failedItems)
             val failureSignature = failedItems.joinToString("|") { it.text } +
@@ -1720,7 +1743,7 @@ class CallAccessibilityService : AccessibilityService() {
             val failureKey = failureSignature.hashCode().toString()
             if (failureKey != lastPopupFailureTimingSignature) {
                 lastPopupFailureTimingSignature = failureKey
-                val failureTiming = "발견유형=상단 팝업; 팝업 정보 분석 실패까지 ${failedElapsedMs}ms"
+                val failureTiming = "발견유형=상단 팝업; 최초 감지→분석 실패 ${failedElapsedMs}ms, 이번 분석 시도=${analysisAttemptMs}ms"
                 Log.i(TAG_ACTION, "[팝업 처리시간] $failureTiming")
                 appendAutomationReport(
                     "POPUP_PARSE_TIMING", detail = failureTiming +
@@ -1767,9 +1790,12 @@ class CallAccessibilityService : AccessibilityService() {
             lastPopupFailureTimingSignature = ""
             val analysisCompletedAt = SystemClock.elapsedRealtime()
             val analysisElapsedMs =
+                (analysisCompletedAt - popupAnalysisStartedAtElapsedMs).coerceAtLeast(0L)
+            val detectionToAnalysisMs =
                 (analysisCompletedAt - popupDetectedAtElapsedMs).coerceAtLeast(0L)
             val analysisTiming =
-                "발견유형=상단 팝업; 정보 추출 및 판정 완료 ${analysisElapsedMs}ms"
+                "발견유형=상단 팝업; 최초 감지→정보 분석/판정 완료 ${detectionToAnalysisMs}ms, " +
+                "실제 분석 처리=${analysisElapsedMs}ms"
             Log.i(TAG_ACTION, "[팝업 처리시간] $analysisTiming")
             appendAutomationReport(
                 "CALL_TIMING", info.origin, info.destination, info.fare,
@@ -1811,15 +1837,33 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             // 제외 판정이 실제 X 닫기 루틴까지 전달됐는지 콜별로 명확히 기록한다.
+            val detailCloseToPopupXMs =
+                if (lastDetailRejectedPopupFingerprint == fingerprint && lastDetailClosedAtElapsedMs > 0L) {
+                    (SystemClock.elapsedRealtime() - lastDetailClosedAtElapsedMs).coerceAtLeast(0L)
+                } else -1L
+            val closeRoutineDetail = if (detailCloseToPopupXMs >= 0L) {
+                "상세페이지 닫기→같은 상단 팝업 X 루틴 진입=${detailCloseToPopupXMs}ms"
+            } else {
+                "제외 판정 후 X 닫기 루틴 진입. fingerprint=$fingerprint, popupBounds=$bounds"
+            }
             appendAutomationReport(
                 "POPUP_CLOSE_ROUTINE_ENTERED", info.origin, info.destination, info.fare,
-                info.decision, "제외 판정 후 X 닫기 루틴 진입. fingerprint=$fingerprint, popupBounds=$bounds",
-                fingerprint
+                info.decision, closeRoutineDetail, fingerprint
             )
             Log.w(TAG_ACTION, "팝업 X 닫기 루틴 진입: ${info.origin} → ${info.destination}, 판정=${info.decision}")
 
             val dispatched = clickPopupClose(rootBounds, popupNode, info, fingerprint)
             if (dispatched) {
+                if (detailCloseToPopupXMs >= 0L) {
+                    appendAutomationReport(
+                        "DETAIL_CLOSE_THEN_POPUP_X", info.origin, info.destination, info.fare,
+                        info.decision,
+                        "상세 닫기 후 동일 콜의 상단 팝업 X 동작 전송. 경과=${(SystemClock.elapsedRealtime() - lastDetailClosedAtElapsedMs).coerceAtLeast(0L)}ms",
+                        fingerprint
+                    )
+                    lastDetailRejectedPopupFingerprint = ""
+                    lastDetailClosedAtElapsedMs = 0L
+                }
                 lastPopupActionFingerprint = fingerprint
                 popupActionInProgress = true
                 popupActionSince = System.currentTimeMillis()
@@ -2429,6 +2473,8 @@ class CallAccessibilityService : AccessibilityService() {
             detailDestination = pendingDetailDestination
         )
         if (info != null) {
+            lastDetailRejectedPopupFingerprint = createFingerprint(info)
+            lastDetailClosedAtElapsedMs = detailClosedAtElapsedMs
             if (rememberRejected) {
                 if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
                 rejectedDetailVersions.add(detailDecisionVersionKey(info))
