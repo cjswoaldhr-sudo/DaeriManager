@@ -382,8 +382,8 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (uploaded >= 0) {
                         val message = if (uploaded > 0)
-                            "클라우드 연결 완료\\n기존 보고서 ${uploaded}건 업로드 완료"
-                        else "클라우드 연결 완료\\n기존 보고서는 이미 동기화됐거나 기록이 없습니다."
+                            "클라우드 연결 완료\n기존 보고서 ${uploaded}건 업로드 완료"
+                        else "클라우드 연결 완료\n기존 보고서는 이미 동기화됐거나 기록이 없습니다."
                         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                     } else {
                         AlertDialog.Builder(this)
