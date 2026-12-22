@@ -4049,6 +4049,48 @@ class CallAccessibilityService : AccessibilityService() {
                 .filter { it.isNotBlank() }
         }
 
+        // 1차는 상세 진입 여부만 결정한다. 최소금액/거리/최종 적용 규칙은
+        // 상세주소를 확보한 2차에서만 계산하고 CALL_DECISION 보고서도 2차에서만 남긴다.
+        if (entryOnly) {
+            val entryApplicableRules = originSpecificRules + defaultRules
+            val hasRegisteredDestinationGroup = entryApplicableRules.any { rule ->
+                rule.destination.isBlank() ||
+                    destinationKeywords(rule.destination).any { keyword ->
+                        normalizedDestination.contains(keyword)
+                    }
+            }
+
+            val entryDecision = when {
+                matchedBlacklistWord != null ->
+                    "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
+                isAffiliate && excludeAffiliate ->
+                    "제외: 제휴 콜 (1차 상세 진입 차단)"
+                hasWaypoint || (isRecommendedFare && recommendedFareEnabled) ->
+                    "수락 후보: 경유/추천가 우선 상세 확인"
+                hasRegisteredDestinationGroup ->
+                    "수락 후보: 등록 그룹 일치 - 상세 확인"
+                else ->
+                    "제외: 등록된 목적지 그룹 불일치"
+            }
+
+            Log.d(
+                TAG_RESULT,
+                "[1차 진입 게이트] 출처=$source, 목적지=$destination, " +
+                    "결과=$entryDecision, 등록그룹일치=$hasRegisteredDestinationGroup"
+            )
+
+            return CallInfo(
+                origin = origin,
+                destination = destination,
+                fare = fare,
+                isAffiliate = isAffiliate,
+                hasWaypoint = hasWaypoint,
+                isRecommendedFare = isRecommendedFare,
+                distance = distance,
+                decision = entryDecision
+            )
+        }
+
         fun selectRule(rules: List<LongDistanceRule>): RuleSelection {
             val specificMatches = rules.mapNotNull { rule ->
                 if (rule.destination.isBlank()) return@mapNotNull null
@@ -4231,21 +4273,8 @@ class CallAccessibilityService : AccessibilityService() {
                     }
         }
 
+        // 이 지점은 entryOnly가 아닌 상세 2차 최종 판정 전용이다.
         val decision = when {
-            // 1차에서는 블랙리스트와 제휴 제외를 등록 그룹보다 먼저 검사한다.
-            entryOnly && matchedBlacklistWord != null ->
-                "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
-            entryOnly && isAffiliate && excludeAffiliate ->
-                "제외: 제휴 콜 (1차 상세 진입 차단)"
-            // 경유/추천가 콜은 등록 그룹이 없어도 상세페이지에서 2차 최종 판정한다.
-            entryOnly && (hasWaypoint || (isRecommendedFare && recommendedFareEnabled)) ->
-                "수락 후보: 경유/추천가 우선 상세 확인"
-            entryOnly && ruleConflict != null ->
-                "제외: 목적지 규칙 충돌 ($ruleConflict)"
-            entryOnly && matchedRule != null ->
-                "수락 후보: 등록 그룹 일치 - 상세 확인"
-            entryOnly ->
-                "제외: 등록된 목적지 그룹 불일치"
             actualDistanceKm == null ->
                 "제외: 콜 거리 확인 실패"
 
