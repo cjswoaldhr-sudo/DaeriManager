@@ -194,7 +194,7 @@ async function load(){
  finally{loading=false;$('refresh').disabled=false;$('refresh').textContent='↻ 새로고침';}
 }
 function tick(){if(db&&!$('dashboard').classList.contains('hidden'))load();}
-setInterval(tick,60000);init();
+setInterval(tick,10000);init();
 </script>
 </body>
 </html>
