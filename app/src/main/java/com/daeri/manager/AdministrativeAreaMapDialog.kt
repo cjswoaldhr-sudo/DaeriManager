@@ -15,6 +15,7 @@ import android.webkit.WebViewClient
  */
 class AdministrativeAreaMapDialog(context: Context) : Dialog(context) {
 
+    private val appContext = context
     private var mapWebView: WebView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -23,7 +24,7 @@ class AdministrativeAreaMapDialog(context: Context) : Dialog(context) {
         window?.setBackgroundDrawableResource(android.R.color.white)
         window?.statusBarColor = Color.rgb(24, 39, 58)
 
-        val webView = WebView(context).apply {
+        val webView = WebView(appContext).apply {
             setBackgroundColor(Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -216,7 +217,6 @@ function selectArea(f){
  selectedFeature=f;
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
  if(emdLayer)map.removeLayer(emdLayer);
- const base=L.geoJSON(f,{style:styleEmd}).addTo(map);
  emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures||[]},{style:styleEmd}).addTo(map);
  selectedLayer=L.geoJSON(f,{style:selectedStyle}).addTo(map);
  fitFeature(f);
