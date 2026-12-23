@@ -2354,22 +2354,22 @@ class MainActivity : AppCompatActivity() {
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
             addReportText("실제출발지 : $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
-            addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
+            addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF16803C.toInt(), 13f, true, 4)
             if (destination.isNotBlank()) {
                 val destinationLine = if (actualDistance.isNotBlank()) {
                     "목   적   지 : $destination ($actualDistance)"
                 } else {
                     "목   적   지 : $destination"
                 }
-                addReportText(destinationLine, 0xFF2878D0.toInt(), 13f, true, 4)
+                addReportText(destinationLine, 0xFF1769D2.toInt(), 13f, true, 4)
             }
             if (detailDestination.isNotBlank()) {
-                addReportText("상세목적지 : $detailDestination", 0xFF2878D0.toInt(), 13f, true, 4)
+                addReportText("상세목적지 : $detailDestination", 0xFF1769D2.toInt(), 13f, true, 4)
             }
 
             val decisionColor = when {
                 decision.contains("제외") -> 0xFFD93025.toInt()
-                decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF65A844.toInt()
+                decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF16803C.toInt()
                 else -> 0xFF263238.toInt()
             }
             val decisionParts = decision.split(":", limit = 2)
