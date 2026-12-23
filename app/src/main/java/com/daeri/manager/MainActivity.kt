@@ -948,13 +948,13 @@ class MainActivity : AppCompatActivity() {
             textSize = 12f
             minHeight = dp(38)
             setOnClickListener { showAdministrativeAreaDictionary() }
+        }
 
         val areaMapButton = Button(this).apply {
             text = "천안·아산 행정구역 지도 보기"
             textSize = 12f
             minHeight = dp(38)
             setOnClickListener { AdministrativeAreaMapDialog(this@MainActivity).show() }
-        }
         }
 
         (excludeAffiliate.parent as? ViewGroup)?.let { parent ->
