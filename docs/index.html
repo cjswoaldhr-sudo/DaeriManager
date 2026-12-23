@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DaeriManager | 자동화 판정 리포트</title>
-<meta name="daeri-dashboard-version" content="20261223-상세내역전체표시">
+<meta name="daeri-dashboard-version" content="20261223-모바일형보고서정리">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='https://unpkg.com/@supabase/supabase-js@2';"></script>
 <style>
 :root{--bg:#f4f7fc;--ink:#17243b;--muted:#7d8ba2;--line:#e7edf5;--blue:#316cf4;--navy:#101d35;--green:#12845b;--red:#d34e54;--amber:#b87919;--shadow:0 12px 34px rgba(25,48,86,.07)}
@@ -131,10 +131,9 @@ function enrichPcReport(item,all){
  return out;
 }
 function renderDetail(detail,item){
- // 모바일과 동일하게 1차 상세와 2차 최종 판정의 원본 상세를 함께 표시한다.
  const raw=[detail,item.secondStageDetail].filter(v=>String(v||'').trim()).join(';').trim();
  const values={};
- const pattern=/(?:^|[;,])\s*([^=;,]+?)\s*=\s*([^;,]*)/g;
+ const pattern=/(?:^|[;,])\\s*([^=;,]+?)\\s*=\\s*([^;,]*)/g;
  let match;
  while((match=pattern.exec(raw))!==null) values[match[1].trim()]=match[2].trim();
  const value=key=>String(values[key]??'').trim();
@@ -145,34 +144,35 @@ function renderDetail(detail,item){
   if(noRule(rawRule))return '일치하는 규칙 없음';
   const p=String(rawRule).split('/');
   const origin=clean(p[0]),destination=clean(p[1]),price=clean(p[2]);
-  return (isCommon||!origin?'전국 공통':origin)+' / '+(destination||'모든 목적지')+(price?' · 최소 '+price+'원':'');
+  return (isCommon||!origin?'공란 출발지 공통':origin)+' / '+(destination||'모든 목적지')+(price?' · 최소 '+price+'원':'');
  };
  const rows=[];
- if(item.secondStageDecision)rows.push(['2차 최종 판정',item.secondStageDecision]);
  const reportSource=item.source||(
   String(item.stage||'').startsWith('POPUP_')?'상단 팝업':
   (raw.includes('선택출처=상단 팝업')||raw.includes('발견유형=상단 팝업'))?'상단 팝업':
   (raw.includes('선택출처=하단 목록')||raw.includes('출처=하단 목록'))?'하단 콜카드':'출처 미기록'
  );
  rows.push(['콜 발견',reportSource]);
+ if(value('거리'))rows.push(['이동거리',value('거리')]);
  if(Object.prototype.hasOwnProperty.call(values,'제휴'))rows.push(['제휴콜',yesNo('제휴')]);
  if(Object.prototype.hasOwnProperty.call(values,'경유'))rows.push(['경유',yesNo('경유')]);
  if(Object.prototype.hasOwnProperty.call(values,'추천가'))rows.push(['추천 요금',yesNo('추천가')]);
  const decisionTiming=String(item.detailDecisionTiming||'');
- const finalMs=decisionTiming.match(/상세 진입→2차 최종 판정 완료=(\d+)ms/);
+ const finalMs=decisionTiming.match(/상세 진입→2차 최종 판정 완료=(\\d+)ms/);
  if(finalMs)rows.push(['최종 판정 소요시간',finalMs[1]+'ms']);
  const closeTiming=String(item.detailCloseTiming||'');
- const closeMs=closeTiming.match(/상세 진입→닫기 클릭=(\d+)ms/);
+ const closeMs=closeTiming.match(/상세 진입→닫기 클릭=(\\d+)ms/);
  if(closeMs)rows.push(['상세 화면 처리시간',closeMs[1]+'ms']);
  if(Object.prototype.hasOwnProperty.call(values,'블랙리스트')){
   const b=clean(value('블랙리스트'));
   rows.push(['블랙리스트',!b||b==='없음'?'해당 없음':b+' 일치']);
  }
  if(Object.prototype.hasOwnProperty.call(values,'출발지일치'))rows.push(['출발지 전용 규칙',noRule(value('출발지일치'))?'일치하는 규칙 없음':ruleDescription(value('출발지일치'))]);
- if(Object.prototype.hasOwnProperty.call(values,'공통일치'))rows.push(['전국 공통 규칙',ruleDescription(value('공통일치'),true)]);
+ if(Object.prototype.hasOwnProperty.call(values,'공통일치'))rows.push(['공란 출발지 규칙',ruleDescription(value('공통일치'),true)]);
  if(Object.prototype.hasOwnProperty.call(values,'최종규칙'))rows.push(['실제 적용된 규칙',ruleDescription(value('최종규칙'))]);
- if(value('허용거리'))rows.push(['허용 출발 거리',value('허용거리')]);
- if(value('실제거리'))rows.push(['이동 거리',value('실제거리')]);
+ if(value('허용거리'))rows.push(['허용 거리',value('허용거리')]);
+ if(value('실제거리'))rows.push(['실제 이동거리',value('실제거리')]);
+ if(item.secondStageDecision)rows.push(['최종 판정',item.secondStageDecision]);
  if(!rows.length)return '<div class="detail-raw">추가 판정 정보가 없습니다.</div>';
  return '<div class="detail-list">'+rows.map(([key,val])=>'<div class="detail-row"><div class="detail-key">'+esc(key)+'</div><div class="detail-value">: '+esc(val||'확인 불가')+'</div></div>').join('')+'</div>';
 }
@@ -181,10 +181,10 @@ function renderReports(){
  const visible=prepareVisibleReports(allReports).map(x=>enrichPcReport(x,allReports));
  const rows=visible.filter(x=>{const ok=isAccepted(x);const text=[x.actual_origin,x.detail_origin,x.origin,x.detail_destination,x.destination,x.source,x.detail,x.decision].join(' ').toLowerCase();return(!q||text.includes(q))&&(f==='all'||(f==='good'&&ok)||(f==='bad'&&!ok));});
  $('reports').innerHTML=rows.map(x=>{
-  const ok=isAccepted(x),status=x.secondStageDecision||x.decision||x.stage||'판정 정보 없음',origin=x.detail_origin||x.origin||'확인 불가',dest=x.detail_destination||x.destination||'확인 불가',actual=x.actual_origin||'확인 불가';
+  const ok=isAccepted(x),rawStatus=x.secondStageDecision||x.decision||x.stage||'판정 정보 없음',status=(!x.secondStageDecision&&String(x.decision||'').includes('상세 확인'))?'상세 진입 완료 · 최종 판정 기록 없음':rawStatus,origin=x.detail_origin||x.origin||'확인 불가',dest=x.detail_destination||x.destination||'확인 불가',actual=x.actual_origin||'확인 불가';
   const fare=x.fare==null||x.fare===''?'금액 정보 없음':Number(x.fare).toLocaleString('ko-KR')+'원';
   const detailHtml=renderDetail([x.detail,x.secondStageDetail].filter(Boolean).join(';'),x);
-  return '<article class="report"><div class="report-head"><div><div class="time">'+esc(formatTime(x.event_time))+'</div><div class="source">'+esc(x.source||'출처 정보 없음')+'</div></div><span class="tag '+(ok?'good':(String(status).includes('제외')?'bad':'neutral'))+'">'+esc(status)+'</span></div><div class="route"><div><div class="route-label">출발지</div><div class="route-value">'+esc(origin)+'</div></div><div class="route-arrow">→</div><div><div class="route-label">목적지</div><div class="route-value">'+esc(dest)+'</div></div></div><div class="actual"><div class="route-label">실제 출발지</div><div class="route-value">'+esc(actual)+'</div></div><div class="meta-row"><div class="fare-label">콜 금액</div><div class="fare">'+esc(fare)+'</div></div><section class="details"><div class="details-title">전체 판정 상세 내역</div>'+detailHtml+'</section></article>';
+  return '<article class="report"><div class="report-head"><div><div class="time">'+esc(formatTime(x.event_time))+'</div></div><span class="tag '+(ok?'good':(String(status).includes('제외')?'bad':'neutral'))+'">'+esc(status)+'</span></div><div class="route"><div><div class="route-label">출발지</div><div class="route-value">'+esc(origin)+'</div></div><div class="route-arrow">→</div><div><div class="route-label">목적지</div><div class="route-value">'+esc(dest)+'</div></div></div><div class="actual"><div class="route-label">실제 출발지</div><div class="route-value">'+esc(actual)+'</div></div><div class="meta-row"><div class="fare-label">콜 금액</div><div class="fare">'+esc(fare)+'</div></div><section class="details"><div class="details-title">전체 판정 상세 내역</div>'+detailHtml+'</section></article>';
  }).join('')||'<div class="empty"><div class="empty-icon">⌕</div><strong>표시할 보고서가 없습니다.</strong><span>검색어나 판정 필터를 변경해 보세요.</span></div>';
 }
 async function load(){
