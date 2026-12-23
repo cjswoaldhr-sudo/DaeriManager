@@ -135,7 +135,7 @@ let emdLoading=false;
 
 const statusEl=document.getElementById('status');
 const resultsEl=document.getElementById('results');
-function norm(s){return String(s||'').replace(/\\s/g,'').replace(/·/g,'').toLowerCase()}
+function norm(s){return String(s||'').replace(/\s/g,'').replace(/·/g,'').toLowerCase()}
 function propsOf(f){return f&&f.properties?f.properties:{}}
 function fullName(f){
  const p=propsOf(f);
