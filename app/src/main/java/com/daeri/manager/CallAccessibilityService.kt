@@ -1249,6 +1249,8 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailAddressAttempts++
                 val addressReadStartedAt = SystemClock.elapsedRealtime()
                 val detailOrigin = readDetailAddress(root, "출발")
+                // 목적지 추출 시 고객 출발지 주소를 제외할 수 있도록 먼저 저장한다.
+                if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 val detailDestination = readDetailAddress(root, "도착")
                 pendingDetailAddressReadCostMs += (SystemClock.elapsedRealtime() - addressReadStartedAt).coerceAtLeast(0L)
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
