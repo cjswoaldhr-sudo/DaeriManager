@@ -544,48 +544,62 @@ class CallAccessibilityService : AccessibilityService() {
             value == labelText || value == labelText + "지"
         } ?: return ""
 
-        val candidates = items.filter { item ->
+        // 출발/도착 라벨과 같은 행의 오른쪽 주소만 읽는다.
+        // 이전처럼 라벨 아래 180px까지 허용하면 화면 상단의 '내 위치'(GPS)가
+        // 고객이 설정한 출발지로 잘못 선택될 수 있다.
+        val maxRowDistance = maxOf(label.bounds.height() * 2, 40)
+        val candidates = items.mapNotNull { item ->
             val value = item.text.replace('\u00A0', ' ').trim()
-            val verticalDistance = item.bounds.centerY() - label.bounds.centerY()
+            val rowDistance = kotlin.math.abs(item.bounds.centerY() - label.bounds.centerY())
             val addressLines = value.lines().map { it.trim() }.filter { line ->
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
                     line != "출발지" && line != "도착지" &&
+                    !line.contains("내 위치") &&
                     !line.contains("운행") &&
                     !Regex("""약?\s*\d+분.*""").matches(line) &&
                     !line.contains("실제") &&
                     !line.contains("수익") &&
                     !line.contains("수락") &&
-                    !line.contains("카드")
+                    !line.contains("카드") &&
+                    isValidOrigin(line)
             }
-            addressLines.isNotEmpty() &&
-                value != labelText &&
-                verticalDistance in -25..180 &&
-                item.bounds.centerX() >= label.bounds.left
+            if (
+                addressLines.isEmpty() ||
+                rowDistance > maxRowDistance ||
+                item.bounds.centerX() <= label.bounds.centerX()
+            ) {
+                null
+            } else {
+                item to addressLines.joinToString(" ")
+            }
         }.sortedWith(
-            compareBy<TextItem> {
-                kotlin.math.abs(it.bounds.centerY() - label.bounds.centerY())
-            }.thenByDescending { it.text.length }
+            compareBy<Pair<TextItem, String>> {
+                kotlin.math.abs(it.first.bounds.centerY() - label.bounds.centerY())
+            }.thenBy {
+                it.first.bounds.left - label.bounds.right
+            }
         )
 
-        return candidates.firstOrNull()?.text
-            ?.lines()
-            ?.map { it.trim() }
-            ?.filter { line ->
-                line.isNotBlank() &&
-                    line != "출발" && line != "도착" &&
-                    line != "출발지" && line != "도착지" &&
-                    !line.contains("운행") &&
-                    !Regex("""약?\s*\d+분.*""").matches(line) &&
-                    !line.contains("실제") &&
-                    !line.contains("수익") &&
-                    !line.contains("수락") &&
-                    !line.contains("카드")
+        val address = candidates.firstOrNull()?.second.orEmpty()
+            .replace(Regex("^[♥♡❤\\s]+"), "")
+            .trim()
+        if (address.isBlank()) return ""
+
+        // 접근성 노드가 같은 행정구역 접두어를 연속으로 두 번 제공하는 경우 한 번만 남긴다.
+        val words = address.split(Regex("\\s+")).toMutableList()
+        var changed = true
+        while (changed && words.size >= 4) {
+            changed = false
+            for (size in (words.size / 2) downTo 2) {
+                if (words.take(size) == words.drop(size).take(size)) {
+                    repeat(size) { words.removeAt(size) }
+                    changed = true
+                    break
+                }
             }
-            ?.joinToString(" ")
-            ?.replace(Regex("^[♥♡❤\\s]+"), "")
-            ?.trim()
-            .orEmpty()
+        }
+        return words.joinToString(" ")
     }
 
     // --------------------------------------------------
