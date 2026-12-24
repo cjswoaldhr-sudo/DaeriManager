@@ -583,12 +583,27 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 현재 GPS 주소와 다른 주소 후보가 실제로 있으면 GPS 주소는 고객 출발지 후보에서 제외한다.
         val actualOriginNormalized = normalizeOriginText(currentOrigin)
-        val preferredCandidates = if (labelText == "출발" && candidates.any {
-                normalizeOriginText(it.second) != actualOriginNormalized
-            }) {
-            candidates.filter { normalizeOriginText(it.second) != actualOriginNormalized }
-        } else {
-            candidates
+        val preferredCandidates = when (labelText) {
+            "출발" -> {
+                if (candidates.any {
+                        normalizeOriginText(it.second) != actualOriginNormalized
+                    }) {
+                    candidates.filter {
+                        normalizeOriginText(it.second) != actualOriginNormalized
+                    }
+                } else candidates
+            }
+            "도착" -> {
+                // 도착 주소를 GPS 실제출발지나 고객 출발지와 혼동하지 않는다.
+                val excludedOrigins = setOf(
+                    actualOriginNormalized,
+                    normalizeOriginText(pendingDetailOrigin)
+                ).filter { it.isNotBlank() }.toSet()
+                candidates.filter {
+                    normalizeOriginText(it.second) !in excludedOrigins
+                }
+            }
+            else -> candidates
         }
 
         val address = preferredCandidates.firstOrNull()?.second.orEmpty()
@@ -1295,7 +1310,8 @@ class CallAccessibilityService : AccessibilityService() {
                     allowEmbeddedPopupValues = true,
                     source = "상세페이지 2차 최종 판정",
                     baseInfo = baseInfo,
-                    destinationOverride = pendingDetailDestination
+                    destinationOverride = pendingDetailDestination,
+                    preferBaseFare = true
                 )
                 pendingDetailDecisionCompletedAtElapsedMs = SystemClock.elapsedRealtime()
                 val addressToDecisionMs = if (pendingDetailAddressCapturedAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailAddressCapturedAtElapsedMs).coerceAtLeast(0L) else -1L
@@ -3407,7 +3423,8 @@ class CallAccessibilityService : AccessibilityService() {
         source: String = "하단 콜카드",
         entryOnly: Boolean = false,
         baseInfo: CallInfo? = null,
-        destinationOverride: String? = null
+        destinationOverride: String? = null,
+        preferBaseFare: Boolean = false
     ): CallInfo? {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
@@ -3456,7 +3473,9 @@ class CallAccessibilityService : AccessibilityService() {
             ?.replace("원", "")
             ?.replace("P", "")
             ?.toIntOrNull()
-        val fare = parsedFare ?: baseInfo?.fare
+        // 상세 화면 전체 텍스트에는 주소 번지(예: 1874)가 포함될 수 있다.
+        // 상세 2차 판정의 요금은 목록 카드에서 이미 확인한 원본 요금을 유지한다.
+        val fare = if (preferBaseFare) baseInfo?.fare else parsedFare ?: baseInfo?.fare
 
         val exactDistance = items.map { it.text.trim() }.firstOrNull {
             Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(it)
