@@ -12,6 +12,16 @@
         android:orientation="vertical"
         android:padding="18dp">
 
+        <!-- 앱 버전 표시 -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="v0.1.1"
+            android:textColor="#929EAD"
+            android:textSize="10sp"
+            android:layout_gravity="start"
+            android:paddingBottom="2dp" />
+
         <!-- 상단 타이틀 -->
         <TextView
             android:layout_width="match_parent"
