@@ -51,7 +51,8 @@ class CallAccessibilityService : AccessibilityService() {
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
         val fare: Int,
-        val fingerprint: String
+        val fingerprint: String,
+        val lowerCardDuplicateKey: String
     )
 
     private data class CallInfo(
@@ -100,6 +101,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     private var lastTreeDump = ""
     private var lastButtonDump = ""
+    private val loggedLowerCardOriginDiagnostics = mutableSetOf<String>()
     private var lastOriginDistanceLog = ""
     private var lastOriginDistanceSettingsLog = ""
 
@@ -124,6 +126,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingCallFare: Int? = null
     private var pendingCallFingerprint = ""
     private var pendingCallInfo: CallInfo? = null
+    private var pendingLowerCardDuplicateKey = ""
     private var pendingDetailFinalDecisionPassed = false
     private val rejectedDetailVersions = mutableListOf<CallInfo>()
     private var refreshGestureInProgress = false
@@ -163,6 +166,8 @@ class CallAccessibilityService : AccessibilityService() {
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
     private val automationSessionDecisionKeys = mutableSetOf<String>()
+    // 상세 주소 추출까지 성공한 하단 콜은 GPS 위치/거리 변화와 무관하게 같은 카드로 기억한다.
+    private val lowerCardEnteredDuplicateKeys = mutableSetOf<String>()
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -1001,6 +1006,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
+            lowerCardEnteredDuplicateKeys.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
@@ -1126,6 +1132,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingCallFare = null
         pendingCallFingerprint = ""
         pendingCallInfo = null
+        pendingLowerCardDuplicateKey = ""
         pendingDetailFinalDecisionPassed = false
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
@@ -1210,6 +1217,13 @@ class CallAccessibilityService : AccessibilityService() {
                 if (pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
                     pendingDetailAddressCapturedAtElapsedMs = SystemClock.elapsedRealtime()
+                    if (pendingLowerCardDuplicateKey.isNotBlank()) {
+                        if (lowerCardEnteredDuplicateKeys.size >= 1000) {
+                            lowerCardEnteredDuplicateKeys.clear()
+                        }
+                        lowerCardEnteredDuplicateKeys.add(pendingLowerCardDuplicateKey)
+                        Log.d(TAG_ACTION, "하단 콜 상세 진입 기억 완료: 고객출발지/목적지/단가")
+                    }
                     val entryToAddressMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailAddressCapturedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
                     val addressTimingMessage = "상세 진입→주소 추출 완료=${entryToAddressMs}ms, 주소 읽기 함수 누적 실행=${pendingDetailAddressReadCostMs}ms, 시도=${pendingDetailAddressAttempts}회"
                     Log.i(TAG_ACTION, "[상세 처리시간 A/B] $addressTimingMessage")
@@ -1420,11 +1434,20 @@ class CallAccessibilityService : AccessibilityService() {
             }
             if (!info.decision.startsWith("수락 후보")) return@forEach
             val fare = info.fare ?: return@forEach
+            val lowerCardDuplicateKey = createLowerCardDuplicateKey(card).orEmpty()
+            if (lowerCardDuplicateKey.isNotBlank() && lowerCardEnteredDuplicateKeys.contains(lowerCardDuplicateKey)) {
+                Log.d(TAG_ACTION, "하단 콜 상세 재진입 제외: 고객출발지/목적지/단가 동일")
+                return@forEach
+            }
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
             rememberCallDecisionCompleted(fingerprint)
-            if (candidates.none { it.fingerprint == fingerprint }) {
+            if (candidates.none {
+                    it.fingerprint == fingerprint ||
+                        (lowerCardDuplicateKey.isNotBlank() &&
+                            it.lowerCardDuplicateKey == lowerCardDuplicateKey)
+                }) {
                 candidates.add(
-                    AutomationCandidate(card, info, fare, fingerprint)
+                    AutomationCandidate(card, info, fare, fingerprint, lowerCardDuplicateKey)
                 )
             }
         }
@@ -1516,6 +1539,7 @@ class CallAccessibilityService : AccessibilityService() {
             pendingCallFare = fare
             pendingCallFingerprint = createFingerprint(info)
             pendingCallInfo = info
+            pendingLowerCardDuplicateKey = selected.lowerCardDuplicateKey
             pendingDetailFinalDecisionPassed = false
         } else {
             Log.w(TAG_ACTION, "선정 콜 진입 실패: 다음 감지 주기로 넘깁니다.")
@@ -1826,6 +1850,7 @@ class CallAccessibilityService : AccessibilityService() {
                     pendingCallFare = info.fare
                     pendingCallFingerprint = createFingerprint(info)
                     pendingCallInfo = info
+                    pendingLowerCardDuplicateKey = ""
                     pendingDetailFinalDecisionPassed = false
                     popupActionInProgress = true
                     popupActionSince = pendingSince
@@ -1972,6 +1997,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingCallFare = fare
         pendingCallFingerprint = fingerprint
         pendingCallInfo = info
+        pendingLowerCardDuplicateKey = ""
         pendingDetailFinalDecisionPassed = false
         lastPopupActionFingerprint = fingerprint
         popupActionInProgress = true
@@ -2430,6 +2456,7 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingCallFare = null
                 pendingCallInfo = null
                 pendingCallFingerprint = ""
+                pendingLowerCardDuplicateKey = ""
                 acceptSearchStartedAtElapsedMs = 0L
                 acceptButtonFoundAtElapsedMs = 0L
             }
@@ -2532,6 +2559,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingCallFare = null
         pendingCallFingerprint = ""
         pendingCallInfo = null
+        pendingLowerCardDuplicateKey = ""
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
         activeCallDetectedAtElapsedMs = 0L
@@ -2563,6 +2591,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailDestination = ""
         pendingDetailFinalDecisionPassed = false
         pendingCallInfo = null
+        pendingLowerCardDuplicateKey = ""
         acceptSearchStartedAtElapsedMs = 0L
         acceptButtonFoundAtElapsedMs = 0L
         refreshGestureInProgress = false
@@ -3249,8 +3278,77 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** 하단 콜카드의 고객 출발지/목적지/단가로 중복 키를 만든다. GPS 위치와 이동거리, 남은 시간은 제외한다. */
+    private fun createLowerCardDuplicateKey(card: AccessibilityNodeInfo): String? {
+        val nodeTexts = mutableMapOf<Int, String>()
+
+        fun collect(node: AccessibilityNodeInfo, index: Int) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val description = node.contentDescription?.toString()?.trim().orEmpty()
+            val value = text.ifBlank { description }
+            if (value.isNotBlank()) nodeTexts[index] = value
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child, index * 100 + i + 1)
+            }
+        }
+
+        collect(card, 0)
+
+        val customerOrigin = nodeTexts[2]?.filterNot { it.isWhitespace() }.orEmpty()
+        val destination = nodeTexts[3]?.filterNot { it.isWhitespace() }.orEmpty()
+        val fare = nodeTexts[5]?.filter { it.isDigit() }.orEmpty()
+
+        if (customerOrigin.isBlank() || destination.isBlank() || fare.isBlank()) {
+            return null
+        }
+
+        // node#4의 분 표시는 변할 수 있는 남은 시간이므로 중복 키에서 제외한다.
+        // GPS 출발지와 GPS 거리는 이 키에 넣지 않는다.
+        return listOf(customerOrigin, destination, fare).joinToString("|")
+    }
+
+    /** 하단 콜카드에서 고객 출발지 후보가 어떤 접근성 노드로 제공되는지 진단 로그로 확인한다. */
+    private fun logLowerCallCardOriginNodes(card: AccessibilityNodeInfo) {
+        val cardBounds = Rect()
+        card.getBoundsInScreen(cardBounds)
+        val lines = mutableListOf<String>()
+
+        fun collect(node: AccessibilityNodeInfo, index: Int) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val description = node.contentDescription?.toString()?.trim().orEmpty()
+            if (text.isNotBlank() || description.isNotBlank()) {
+                val bounds = Rect()
+                node.getBoundsInScreen(bounds)
+                lines.add(
+                    "node#$index TEXT=[$text] DESC=[$description] " +
+                        "CLASS=[${node.className}] ID=[${node.viewIdResourceName}] " +
+                        "BOUNDS=[$bounds] CLICKABLE=[${node.isClickable}]"
+                )
+            }
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child, index * 100 + i + 1)
+            }
+        }
+
+        collect(card, 0)
+        if (lines.isEmpty()) return
+
+        val diagnostic = "CARD_BOUNDS=[$cardBounds] " + lines.joinToString(" || ")
+        if (!loggedLowerCardOriginDiagnostics.add(diagnostic)) return
+        if (loggedLowerCardOriginDiagnostics.size > 500) {
+            loggedLowerCardOriginDiagnostics.clear()
+            loggedLowerCardOriginDiagnostics.add(diagnostic)
+        }
+        Log.d("CALL_CARD_ORIGIN_DEBUG", diagnostic)
+    }
+
     /** 목록에서는 등록 그룹에 해당하는지 확인하고 최종 조건은 상세페이지에서 판정한다. */
     private fun analyzeLowerCallCard(card: AccessibilityNodeInfo): CallInfo? {
+        logLowerCallCardOriginNodes(card)
         val info = analyzeCallInternal(
             card, allowEmbeddedPopupValues = false,
             source = "하단 콜카드 1차 진입 판정", entryOnly = true
