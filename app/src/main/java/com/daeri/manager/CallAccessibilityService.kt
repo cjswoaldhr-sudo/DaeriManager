@@ -51,7 +51,8 @@ class CallAccessibilityService : AccessibilityService() {
         val node: AccessibilityNodeInfo,
         val info: CallInfo,
         val fare: Int,
-        val fingerprint: String
+        val fingerprint: String,
+        val lowerCardDuplicateKey: String
     )
 
     private data class CallInfo(
@@ -124,6 +125,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingCallFare: Int? = null
     private var pendingCallFingerprint = ""
     private var pendingCallInfo: CallInfo? = null
+    private var pendingLowerCardDuplicateKey = ""
     private var pendingDetailFinalDecisionPassed = false
     private val rejectedDetailVersions = mutableListOf<CallInfo>()
     private var refreshGestureInProgress = false
@@ -163,6 +165,8 @@ class CallAccessibilityService : AccessibilityService() {
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
     private val automationSessionDecisionKeys = mutableSetOf<String>()
+    // 상세 주소 추출까지 성공한 하단 콜은 GPS 위치/거리 변화와 무관하게 같은 카드로 기억한다.
+    private val lowerCardEnteredDuplicateKeys = mutableSetOf<String>()
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -1001,6 +1005,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
+            lowerCardEnteredDuplicateKeys.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
@@ -1210,6 +1215,13 @@ class CallAccessibilityService : AccessibilityService() {
                 if (pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
                     pendingDetailAddressCapturedAtElapsedMs = SystemClock.elapsedRealtime()
+                    if (pendingLowerCardDuplicateKey.isNotBlank()) {
+                        if (lowerCardEnteredDuplicateKeys.size >= 1000) {
+                            lowerCardEnteredDuplicateKeys.clear()
+                        }
+                        lowerCardEnteredDuplicateKeys.add(pendingLowerCardDuplicateKey)
+                        Log.d(TAG_ACTION, "하단 콜 상세 진입 기억 완료: 고객출발지/목적지/단가/운행시간")
+                    }
                     val entryToAddressMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailAddressCapturedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
                     val addressTimingMessage = "상세 진입→주소 추출 완료=${entryToAddressMs}ms, 주소 읽기 함수 누적 실행=${pendingDetailAddressReadCostMs}ms, 시도=${pendingDetailAddressAttempts}회"
                     Log.i(TAG_ACTION, "[상세 처리시간 A/B] $addressTimingMessage")
@@ -1420,11 +1432,22 @@ class CallAccessibilityService : AccessibilityService() {
             }
             if (!info.decision.startsWith("수락 후보")) return@forEach
             val fare = info.fare ?: return@forEach
+            val lowerCardDuplicateKey = createLowerCardDuplicateKey(card).orEmpty()
+            if (lowerCardDuplicateKey.isNotBlank() &&
+                lowerCardEnteredDuplicateKeys.contains(lowerCardDuplicateKey)
+            ) {
+                Log.d(TAG_ACTION, "하단 콜 상세 재진입 제외: 고객출발지/목적지/단가/운행시간 동일")
+                return@forEach
+            }
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
             rememberCallDecisionCompleted(fingerprint)
-            if (candidates.none { it.fingerprint == fingerprint }) {
+            if (candidates.none {
+                    it.fingerprint == fingerprint ||
+                        (lowerCardDuplicateKey.isNotBlank() &&
+                            it.lowerCardDuplicateKey == lowerCardDuplicateKey)
+                }) {
                 candidates.add(
-                    AutomationCandidate(card, info, fare, fingerprint)
+                    AutomationCandidate(card, info, fare, fingerprint, lowerCardDuplicateKey)
                 )
             }
         }
@@ -1516,6 +1539,7 @@ class CallAccessibilityService : AccessibilityService() {
             pendingCallFare = fare
             pendingCallFingerprint = createFingerprint(info)
             pendingCallInfo = info
+            pendingLowerCardDuplicateKey = selected.lowerCardDuplicateKey
             pendingDetailFinalDecisionPassed = false
         } else {
             Log.w(TAG_ACTION, "선정 콜 진입 실패: 다음 감지 주기로 넘깁니다.")
@@ -3784,6 +3808,45 @@ class CallAccessibilityService : AccessibilityService() {
      * 같은 출발/목적지·옵션이고 거리가 500m 이내이며 요금까지 같을 때만
      * 이미 거절한 동일 버전으로 간주한다. 요금이 바뀌면 반드시 재상세 판정한다.
      */
+    /** 하단 콜카드의 고객 출발지/목적지/단가/운행 소요시간으로 중복 키를 만든다. GPS 위치와 이동거리는 제외한다. */
+    private fun createLowerCardDuplicateKey(card: AccessibilityNodeInfo): String? {
+        val nodeTexts = mutableMapOf<Int, String>()
+
+        fun collect(node: AccessibilityNodeInfo, index: Int) {
+            val text = node.text?.toString()?.trim().orEmpty()
+            val description = node.contentDescription?.toString()?.trim().orEmpty()
+            val value = text.ifBlank { description }
+            if (value.isNotBlank()) nodeTexts[index] = value
+
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                collect(child, index * 100 + i + 1)
+            }
+        }
+
+        collect(card, 0)
+
+        val customerOrigin = nodeTexts[2]?.filterNot { it.isWhitespace() }.orEmpty()
+        val destination = nodeTexts[3]?.filterNot { it.isWhitespace() }.orEmpty()
+        val duration = Regex("""\\d+\\s*분""")
+            .find(nodeTexts[4].orEmpty())?.value
+            ?.filterNot { it.isWhitespace() }
+            .orEmpty()
+        val fare = nodeTexts[5]?.filter { it.isDigit() }.orEmpty()
+
+        if (
+            customerOrigin.isBlank() ||
+            destination.isBlank() ||
+            duration.isBlank() ||
+            fare.isBlank()
+        ) {
+            return null
+        }
+
+        // GPS 현재 출발지와 GPS 이동거리는 중복 키에 넣지 않는다.
+        return listOf(customerOrigin, destination, fare, duration).joinToString("|")
+    }
+
     private fun isRejectedDetailVersion(info: CallInfo): Boolean {
         fun normalize(value: String): String =
             value.replace('\u00A0', ' ').filterNot { it.isWhitespace() }.trim()
