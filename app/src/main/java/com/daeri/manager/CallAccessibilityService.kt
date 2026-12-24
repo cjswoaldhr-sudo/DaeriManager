@@ -544,14 +544,14 @@ class CallAccessibilityService : AccessibilityService() {
             value == labelText || value == labelText + "지"
         } ?: return ""
 
-        // 출발/도착 라벨과 같은 행의 오른쪽 주소만 읽는다.
-        // 이전처럼 라벨 아래 180px까지 허용하면 화면 상단의 '내 위치'(GPS)가
-        // 고객이 설정한 출발지로 잘못 선택될 수 있다.
-        val maxRowDistance = maxOf(label.bounds.height() * 2, 40)
+        // 주소가 라벨 오른쪽 또는 바로 아래에 배치되는 두 화면 형태를 모두 허용한다.
+        // GPS의 '내 위치' 주소가 고객 출발지로 선택되지 않도록 실제 GPS 주소와도 비교한다.
         val candidates = items.mapNotNull { item ->
             val value = item.text.replace('\u00A0', ' ').trim()
-            val rowDistance = kotlin.math.abs(item.bounds.centerY() - label.bounds.centerY())
-            val addressLines = value.lines().map { it.trim() }.filter { line ->
+            val verticalDistance = item.bounds.centerY() - label.bounds.centerY()
+            val addressLines = value.lines().map { line ->
+                line.trim().replace("\uFFFD", "")
+            }.filter { line ->
                 line.isNotBlank() &&
                     line != "출발" && line != "도착" &&
                     line != "출발지" && line != "도착지" &&
@@ -566,23 +566,35 @@ class CallAccessibilityService : AccessibilityService() {
             }
             if (
                 addressLines.isEmpty() ||
-                rowDistance > maxRowDistance ||
-                item.bounds.centerX() <= label.bounds.centerX()
+                verticalDistance !in -25..180 ||
+                item.bounds.centerX() < label.bounds.left
             ) {
                 null
             } else {
-                item to addressLines.joinToString(" ")
+                item to addressLines.joinToString(" ").trim()
             }
         }.sortedWith(
             compareBy<Pair<TextItem, String>> {
                 kotlin.math.abs(it.first.bounds.centerY() - label.bounds.centerY())
-            }.thenBy {
-                it.first.bounds.left - label.bounds.right
+            }.thenByDescending {
+                it.second.length
             }
         )
 
-        val address = candidates.firstOrNull()?.second.orEmpty()
+        // 현재 GPS 주소와 다른 주소 후보가 실제로 있으면 GPS 주소는 고객 출발지 후보에서 제외한다.
+        val actualOriginNormalized = normalizeOriginText(currentOrigin)
+        val preferredCandidates = if (labelText == "출발" && candidates.any {
+                normalizeOriginText(it.second) != actualOriginNormalized
+            }) {
+            candidates.filter { normalizeOriginText(it.second) != actualOriginNormalized }
+        } else {
+            candidates
+        }
+
+        val address = preferredCandidates.firstOrNull()?.second.orEmpty()
+            .replace("\uFFFD", "")
             .replace(Regex("^[♥♡❤\\s]+"), "")
+            .replace(Regex("\\s+"), " ")
             .trim()
         if (address.isBlank()) return ""
 
