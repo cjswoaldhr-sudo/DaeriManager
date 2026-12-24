@@ -3828,7 +3828,7 @@ class CallAccessibilityService : AccessibilityService() {
 
         val customerOrigin = nodeTexts[2]?.filterNot { it.isWhitespace() }.orEmpty()
         val destination = nodeTexts[3]?.filterNot { it.isWhitespace() }.orEmpty()
-        val duration = Regex("""\\d+\\s*분""")
+        val duration = Regex("""\d+\s*분""")
             .find(nodeTexts[4].orEmpty())?.value
             ?.filterNot { it.isWhitespace() }
             .orEmpty()
