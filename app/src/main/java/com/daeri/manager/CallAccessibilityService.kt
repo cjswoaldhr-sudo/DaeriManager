@@ -1222,7 +1222,7 @@ class CallAccessibilityService : AccessibilityService() {
                             lowerCardEnteredDuplicateKeys.clear()
                         }
                         lowerCardEnteredDuplicateKeys.add(pendingLowerCardDuplicateKey)
-                        Log.d(TAG_ACTION, "하단 콜 상세 진입 기억 완료: 고객출발지/목적지/단가")
+                        Log.d(TAG_ACTION, "하단 콜 상세 진입 기억 완료: 고객출발지/목적지/단가/운행시간")
                     }
                     val entryToAddressMs = if (pendingDetailEntryAtElapsedMs > 0L) (pendingDetailAddressCapturedAtElapsedMs - pendingDetailEntryAtElapsedMs).coerceAtLeast(0L) else -1L
                     val addressTimingMessage = "상세 진입→주소 추출 완료=${entryToAddressMs}ms, 주소 읽기 함수 누적 실행=${pendingDetailAddressReadCostMs}ms, 시도=${pendingDetailAddressAttempts}회"
@@ -1436,7 +1436,7 @@ class CallAccessibilityService : AccessibilityService() {
             val fare = info.fare ?: return@forEach
             val lowerCardDuplicateKey = createLowerCardDuplicateKey(card).orEmpty()
             if (lowerCardDuplicateKey.isNotBlank() && lowerCardEnteredDuplicateKeys.contains(lowerCardDuplicateKey)) {
-                Log.d(TAG_ACTION, "하단 콜 상세 재진입 제외: 고객출발지/목적지/단가 동일")
+                Log.d(TAG_ACTION, "하단 콜 상세 재진입 제외: 고객출발지/목적지/단가/운행시간 동일")
                 return@forEach
             }
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
@@ -3278,7 +3278,7 @@ class CallAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** 하단 콜카드의 고객 출발지/목적지/단가로 중복 키를 만든다. GPS 위치와 이동거리, 남은 시간은 제외한다. */
+    /** 하단 콜카드의 고객 출발지/목적지/단가/운행 소요시간으로 중복 키를 만든다. GPS 위치와 이동거리는 제외한다. */
     private fun createLowerCardDuplicateKey(card: AccessibilityNodeInfo): String? {
         val nodeTexts = mutableMapOf<Int, String>()
 
@@ -3298,15 +3298,24 @@ class CallAccessibilityService : AccessibilityService() {
 
         val customerOrigin = nodeTexts[2]?.filterNot { it.isWhitespace() }.orEmpty()
         val destination = nodeTexts[3]?.filterNot { it.isWhitespace() }.orEmpty()
+        val duration = Regex("""\d+\s*분""")
+            .find(nodeTexts[4].orEmpty())?.value
+            ?.filterNot { it.isWhitespace() }
+            .orEmpty()
         val fare = nodeTexts[5]?.filter { it.isDigit() }.orEmpty()
 
-        if (customerOrigin.isBlank() || destination.isBlank() || fare.isBlank()) {
+        if (
+            customerOrigin.isBlank() ||
+            destination.isBlank() ||
+            duration.isBlank() ||
+            fare.isBlank()
+        ) {
             return null
         }
 
-        // node#4의 분 표시는 변할 수 있는 남은 시간이므로 중복 키에서 제외한다.
-        // GPS 출발지와 GPS 거리는 이 키에 넣지 않는다.
-        return listOf(customerOrigin, destination, fare).joinToString("|")
+        // node#4에서 출발지→목적지 운행 소요시간(분)을 추출한다.
+        // GPS 현재 출발지와 GPS 이동거리는 중복 키에 넣지 않는다.
+        return listOf(customerOrigin, destination, fare, duration).joinToString("|")
     }
 
     /** 하단 콜카드에서 고객 출발지 후보가 어떤 접근성 노드로 제공되는지 진단 로그로 확인한다. */
