@@ -3803,11 +3803,6 @@ class CallAccessibilityService : AccessibilityService() {
     // 콜 중복 확인
     // --------------------------------------------------
 
-    /**
-     * 거절 이력은 콜의 동일성(요금 제외)과 거리 오차 허용치로 비교한다.
-     * 같은 출발/목적지·옵션이고 거리가 500m 이내이며 요금까지 같을 때만
-     * 이미 거절한 동일 버전으로 간주한다. 요금이 바뀌면 반드시 재상세 판정한다.
-     */
     /** 하단 콜카드의 고객 출발지/목적지/단가/운행 소요시간으로 중복 키를 만든다. GPS 위치와 이동거리는 제외한다. */
     private fun createLowerCardDuplicateKey(card: AccessibilityNodeInfo): String? {
         val nodeTexts = mutableMapOf<Int, String>()
@@ -3847,6 +3842,11 @@ class CallAccessibilityService : AccessibilityService() {
         return listOf(customerOrigin, destination, fare, duration).joinToString("|")
     }
 
+    /**
+     * 거절 이력은 콜의 동일성(요금 제외)과 거리 오차 허용치로 비교한다.
+     * 같은 출발/목적지·옵션이고 거리가 500m 이내이며 요금까지 같을 때만
+     * 이미 거절한 동일 버전으로 간주한다. 요금이 바뀌면 반드시 재상세 판정한다.
+     */
     private fun isRejectedDetailVersion(info: CallInfo): Boolean {
         fun normalize(value: String): String =
             value.replace('\u00A0', ' ').filterNot { it.isWhitespace() }.trim()
