@@ -1697,10 +1697,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 자동화 판정보고서에는 최종 콜 판정만 표시한다.
-    // 제휴 콜 제외가 켜져 있으면 제휴 콜은 보고서에서도 숨긴다.
+    // 제휴콜 제외 설정이 켜져 있을 때만 제휴콜 판정 기록을 숨긴다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
-        if (item.optString("stage") !in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")) {
+        if (item.optString("stage") != "CALL_DECISION") {
             return false
         }
         val detail = item.optString("detail")
@@ -2202,7 +2201,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val start = (visibleReports.size - 60).coerceAtLeast(0)
+        val start = (visibleReports.size - 300).coerceAtLeast(0)
         var shownCount = 0
         for (i in visibleReports.size - 1 downTo start) {
             val item = visibleReports[i]
@@ -2228,9 +2227,12 @@ class MainActivity : AppCompatActivity() {
 
             val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
                 .ifBlank { "확인 불가" }
-            // 상세 출발지를 읽지 못했으면 실제 출발지를 대신 표시하지 않는다.
-            val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
-                .ifBlank { "확인 불가" }
+            // 콜 상세 출발지를 우선하고, 없으면 콜카드 출발지만 사용한다. GPS 실제 위치는 대체하지 않는다.
+            val detailOrigin = listOf(
+                item.optString("detailOrigin"),
+                item.optString("origin")
+            ).firstOrNull { it.isNotBlank() && it != "null" && it != "확인 불가" }
+                ?: "확인 불가"
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
