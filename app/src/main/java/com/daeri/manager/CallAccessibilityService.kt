@@ -591,7 +591,7 @@ class CallAccessibilityService : AccessibilityService() {
                     candidates.filter {
                         normalizeOriginText(it.second) != actualOriginNormalized
                     }
-                } else candidates
+                } else emptyList()
             }
             "도착" -> {
                 // 도착 주소를 GPS 실제출발지나 고객 출발지와 혼동하지 않는다.
