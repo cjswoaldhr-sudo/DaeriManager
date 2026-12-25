@@ -3418,7 +3418,8 @@ class CallAccessibilityService : AccessibilityService() {
                 val labelBounds = label.bounds
                 val sameRow = kotlin.math.abs(bounds.centerY() - labelBounds.centerY()) <=
                     (labelBounds.height().coerceAtLeast(1) * 2)
-                bounds.centerX() > labelBounds.centerX() &&
+                sameRow &&
+                    bounds.centerX() > labelBounds.centerX() &&
                     value.length >= 2 &&
                     !isPopupMetaText(value)
             }.minWithOrNull(
