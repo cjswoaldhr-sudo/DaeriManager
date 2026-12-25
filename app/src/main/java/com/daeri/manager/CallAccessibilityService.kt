@@ -1016,7 +1016,6 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
-            processedCallIdentities.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
@@ -1204,6 +1203,58 @@ class CallAccessibilityService : AccessibilityService() {
             }
 
             val now = System.currentTimeMillis()
+
+            // 목록 화면의 '출발지/도착지' 헤더를 상세주소로 오인하지 않도록
+            // 실제 상세화면의 수락 버튼이 확인된 뒤에만 주소를 읽고 2차 판정한다.
+            if (!isDetailScreen(root)) {
+                if (now - pendingSince > 15000L) {
+                    appendAutomationReport(
+                        stage = "DETAIL_ENTRY_TIMEOUT",
+                        origin = pendingCallOrigin,
+                        destination = pendingCallDestination,
+                        fare = pendingCallFare,
+                        decision = "제외: 상세화면 진입 확인 실패",
+                        detail = "콜카드 클릭 후 15초 동안 상세화면의 수락 버튼을 확인하지 못함. 목록 화면에서 뒤로가기를 실행하지 않고 탐색으로 복귀",
+                        fingerprint = pendingCallFingerprint,
+                        source = pendingCallSource,
+                        actualOrigin = pendingActualOrigin
+                    )
+                    pendingAutoAccept = false
+                    pendingSince = 0L
+                    pendingDetailAddressCaptured = false
+                    pendingDetailAddressAttempts = 0
+                    pendingDetailOrigin = ""
+                    pendingDetailDestination = ""
+                    pendingDetailFinalDecisionPassed = false
+                    pendingActualOrigin = ""
+                    pendingCallOrigin = ""
+                    pendingCallSource = ""
+                    pendingCallDestination = ""
+                    pendingCallFare = null
+                    pendingCallFingerprint = ""
+                    pendingCallInfo = null
+                    pendingDetailEntryAtElapsedMs = 0L
+                    pendingDetailAddressReadCostMs = 0L
+                    pendingDetailAddressCapturedAtElapsedMs = 0L
+                    pendingDetailDecisionCompletedAtElapsedMs = 0L
+                    acceptSearchStartedAtElapsedMs = 0L
+                    acceptButtonFoundAtElapsedMs = 0L
+                    popupActionInProgress = false
+                }
+                scheduleNextTick()
+                return
+            }
+
+            // 상세화면에 실제 진입한 시점에 콜 식별값을 먼저 등록해
+            // 2차 판정 중 화면이 갱신되더라도 같은 콜을 다시 누르지 않게 한다.
+            val entryInfo = pendingCallInfo
+            if (entryInfo != null &&
+                createProcessedCallIdentity(entryInfo) != null &&
+                !isProcessedCallDuplicate(entryInfo)
+            ) {
+                rememberProcessedCall(entryInfo)
+            }
+
             if (now - pendingSince > 15000L) {
                 Log.w(TAG_ACTION, "상세 화면 처리 시간 초과. 수락하지 않고 상세 화면을 닫습니다.")
                 if (!pendingDetailFinalDecisionPassed) {
@@ -2558,9 +2609,7 @@ class CallAccessibilityService : AccessibilityService() {
         rememberRejected: Boolean = true
     ) {
         val info = pendingCallInfo
-        val detailScreenLikely =
-            findTextNode(root, "수락") != null ||
-                (findTextNode(root, "출발") != null && findTextNode(root, "도착") != null)
+        val detailScreenLikely = isDetailScreen(root)
 
         if (!detailScreenLikely) {
             // 클릭 직후 화면 전환 중이거나 상세 진입이 실패한 상태일 수 있다.
@@ -2861,6 +2910,36 @@ class CallAccessibilityService : AccessibilityService() {
     // --------------------------------------------------
     // 화면 텍스트 / 버튼 탐색
     // --------------------------------------------------
+
+    // 일반 콜 목록에도 '출발지/도착지' 헤더가 있으므로
+    // 그 문구만으로 상세화면이라고 판단하지 않는다.
+    // 실제 상세화면에서 사용하는 수락 버튼의 독립된 텍스트가 있어야 한다.
+    private fun isDetailScreen(root: AccessibilityNodeInfo): Boolean {
+        fun hasAcceptButton(node: AccessibilityNodeInfo): Boolean {
+            val text = node.text?.toString().orEmpty()
+                .replace('\u00A0', ' ')
+                .filterNot { it.isWhitespace() }
+            val description = node.contentDescription?.toString().orEmpty()
+                .replace('\u00A0', ' ')
+                .filterNot { it.isWhitespace() }
+
+            if (
+                (text == "수락" || text == "수락하기" ||
+                    description == "수락" || description == "수락하기") &&
+                node.isEnabled && node.isVisibleToUser
+            ) {
+                return true
+            }
+
+            for (index in 0 until node.childCount) {
+                val child = node.getChild(index) ?: continue
+                if (hasAcceptButton(child)) return true
+            }
+            return false
+        }
+
+        return hasAcceptButton(root)
+    }
 
     private fun findTextNode(
         root: AccessibilityNodeInfo,
