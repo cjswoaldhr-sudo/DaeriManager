@@ -1697,9 +1697,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 제휴콜 제외 설정이 켜져 있을 때만 제휴콜 판정 기록을 숨긴다.
+    // 자동화 판정보고서에는 최종 콜 판정만 표시한다.
+    // 제휴 콜 제외가 켜져 있으면 제휴 콜은 보고서에서도 숨긴다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
-        if (item.optString("stage") != "CALL_DECISION") {
+        if (item.optString("stage") !in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")) {
             return false
         }
         val detail = item.optString("detail")
@@ -2201,7 +2202,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val start = (visibleReports.size - 300).coerceAtLeast(0)
+        val start = (visibleReports.size - 60).coerceAtLeast(0)
         var shownCount = 0
         for (i in visibleReports.size - 1 downTo start) {
             val item = visibleReports[i]
@@ -2227,12 +2228,9 @@ class MainActivity : AppCompatActivity() {
 
             val actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty()
                 .ifBlank { "확인 불가" }
-            // 콜 상세 출발지를 우선하고, 없으면 콜카드 출발지만 사용한다. GPS 실제 위치는 대체하지 않는다.
-            val detailOrigin = listOf(
-                item.optString("detailOrigin"),
-                item.optString("origin")
-            ).firstOrNull { it.isNotBlank() && it != "null" && it != "확인 불가" }
-                ?: "확인 불가"
+            // 상세 출발지를 읽지 못했으면 실제 출발지를 대신 표시하지 않는다.
+            val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
+                .ifBlank { "확인 불가" }
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
@@ -2356,22 +2354,22 @@ class MainActivity : AppCompatActivity() {
             addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
             addReportText("실제출발지 : $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
-            addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF16803C.toInt(), 13f, true, 4)
+            addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)
             if (destination.isNotBlank()) {
                 val destinationLine = if (actualDistance.isNotBlank()) {
                     "목   적   지 : $destination ($actualDistance)"
                 } else {
                     "목   적   지 : $destination"
                 }
-                addReportText(destinationLine, 0xFF1769D2.toInt(), 13f, true, 4)
+                addReportText(destinationLine, 0xFF2878D0.toInt(), 13f, true, 4)
             }
             if (detailDestination.isNotBlank()) {
-                addReportText("상세목적지 : $detailDestination", 0xFF1769D2.toInt(), 13f, true, 4)
+                addReportText("상세목적지 : $detailDestination", 0xFF2878D0.toInt(), 13f, true, 4)
             }
 
             val decisionColor = when {
                 decision.contains("제외") -> 0xFFD93025.toInt()
-                decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF16803C.toInt()
+                decision.contains("허용") || decision.contains("수락") || decision.contains("통과") -> 0xFF65A844.toInt()
                 else -> 0xFF263238.toInt()
             }
             val decisionParts = decision.split(":", limit = 2)
