@@ -1289,6 +1289,16 @@ class CallAccessibilityService : AccessibilityService() {
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
 
+                // 목록 카드에서 고객 출발지를 얻지 못한 경우 상세 출발지를 대체값으로 사용해
+                // 상세주소 추출이 완료되는 즉시 동일 콜을 중복 목록에 등록한다.
+                val identityInfo = pendingCallInfo
+                if (identityInfo != null &&
+                    createProcessedCallIdentity(identityInfo, pendingDetailOrigin) != null &&
+                    !isProcessedCallDuplicate(identityInfo, pendingDetailOrigin)
+                ) {
+                    rememberProcessedCall(identityInfo, pendingDetailOrigin)
+                }
+
                 // 출발지와 목적지를 모두 읽은 경우에만 주소 추출 완료로 처리한다.
                 if (pendingDetailOrigin.isNotBlank() && pendingDetailDestination.isNotBlank()) {
                     pendingDetailAddressCaptured = true
@@ -4227,8 +4237,11 @@ class CallAccessibilityService : AccessibilityService() {
             isSameCallAddress(firstIdentity.destination, secondIdentity.destination)
     }
 
-    private fun isProcessedCallDuplicate(info: CallInfo): Boolean {
-        val identity = createProcessedCallIdentity(info) ?: return false
+    private fun isProcessedCallDuplicate(
+        info: CallInfo,
+        fallbackCustomerOrigin: String = ""
+    ): Boolean {
+        val identity = createProcessedCallIdentity(info, fallbackCustomerOrigin) ?: return false
         return processedCallIdentities.any { saved ->
             saved.fare == identity.fare &&
                 isSameCallAddress(saved.customerOrigin, identity.customerOrigin) &&
