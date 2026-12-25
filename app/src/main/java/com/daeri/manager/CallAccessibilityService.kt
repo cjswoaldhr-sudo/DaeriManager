@@ -3661,7 +3661,8 @@ class CallAccessibilityService : AccessibilityService() {
                 hasWaypoint = hasWaypoint,
                 isRecommendedFare = isRecommendedFare,
                 distance = distance,
-                decision = entryDecision
+                decision = entryDecision,
+                customerOrigin = customerOrigin
             )
 
             if (entryDecision.startsWith("제외")) {
