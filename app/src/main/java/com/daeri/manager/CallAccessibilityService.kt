@@ -3490,13 +3490,27 @@ class CallAccessibilityService : AccessibilityService() {
         val hasWaypoint = allText.contains("경유") || baseInfo?.hasWaypoint == true
         val isRecommendedFare = allText.contains("추천가") || baseInfo?.isRecommendedFare == true
 
+        // 금액은 10,000원 이상만 유효하게 인정한다.
+        // 상세 주소에 포함된 연도(예: 2025년)나 3~4자리 숫자가 금액으로 잡히는 것을 막는다.
+        fun isValidFareText(value: String): Boolean {
+            val amount = value
+                .replace(",", "")
+                .replace("원", "")
+                .replace("P", "")
+                .toIntOrNull()
+            return amount != null && amount >= 10_000
+        }
+
         val exactFareText = items.map { it.text.trim() }.firstOrNull {
-            Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it)
+            Regex("""^\d{1,3}(?:,\d{3})+(?:원)?$|^\d{4,}원?$""").matches(it) &&
+                isValidFareText(it)
         }
         val embeddedFareText = if (allowEmbeddedPopupValues) {
             items.firstNotNullOfOrNull { item ->
                 Regex("""(?<!\d)(\d{1,3}(?:,\d{3})+|\d{4,})(?:원|P)?(?!\d)""")
-                    .find(item.text.trim())?.groupValues?.get(1)
+                    .findAll(item.text.trim())
+                    .firstOrNull { match -> isValidFareText(match.groupValues[1]) }
+                    ?.groupValues?.get(1)
             }
         } else null
         val fareText = exactFareText ?: embeddedFareText
@@ -3506,6 +3520,8 @@ class CallAccessibilityService : AccessibilityService() {
             ?.replace("원", "")
             ?.replace("P", "")
             ?.toIntOrNull()
+            ?.takeIf { it >= 10_000 }
+        // 상세 화면에서 유효한 새 금액을 못 찾으면 콜카드에서 읽은 금액을 유지한다.
         val fare = parsedFare ?: baseInfo?.fare
 
         val exactDistance = items.map { it.text.trim() }.firstOrNull {
