@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DaeriManager | 자동화 판정 리포트</title>
-<meta name="daeri-dashboard-version" content="20261223-모바일보고서동일화">
+<meta name="daeri-dashboard-version" content="20261225-500건-제휴설정동기화">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='https://unpkg.com/@supabase/supabase-js@2';"></script>
 <style>
 :root{--bg:#f4f7fc;--ink:#17243b;--muted:#7d8ba2;--line:#e7edf5;--blue:#316cf4;--navy:#101d35;--green:#12845b;--red:#d34e54;--amber:#b87919;--shadow:0 12px 34px rgba(25,48,86,.07)}
@@ -78,8 +78,14 @@ function formatTime(v){const n=Number(v);const d=new Date(Number.isFinite(n)?(n<
 function normCallText(v){return String(v??'').toLowerCase().replace(/[\s,，]/g,'');}
 function isPopupReport(x){return String(x.stage||'').startsWith('POPUP_')||String(x.source||'').includes('상단 팝업')||String(x.detail||'').includes('발견유형=상단 팝업')||String(x.detail||'').includes('선택출처=상단 팝업');}
 function isVisibleCallReport(x){return ['CALL_DECISION','AUTOMATION_CALL_DECISION'].includes(x.stage);}
+function isAffiliateReport(x){
+ const detail=String(x.detail||'')+';'+String(x.secondStageDetail||'');
+ return /(?:^|[;,])\\s*제휴\\s*=\\s*true(?:[;,]|$)/.test(detail)||String(x.decision||'').includes('제외: 제휴 콜')||String(x.secondStageDecision||'').includes('제외: 제휴 콜');
+}
 function prepareVisibleReports(items){
- let rows=items.filter(isVisibleCallReport).map(x=>({...x}));
+ const setting=items.filter(x=>x.stage==='REPORT_SETTINGS').sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0))[0];
+ const excludeAffiliate=setting?String(setting.decision).toLowerCase()==='true':true;
+ let rows=items.filter(isVisibleCallReport).filter(x=>!(excludeAffiliate&&isAffiliateReport(x))).map(x=>({...x}));
  const consumed=new Set();
  for(let j=0;j<rows.length;j++){
   if(consumed.has(j))continue;

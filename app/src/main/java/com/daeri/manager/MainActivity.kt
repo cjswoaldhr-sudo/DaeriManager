@@ -1079,6 +1079,9 @@ class MainActivity : AppCompatActivity() {
 
         excludeAffiliate.setOnCheckedChangeListener { _, isChecked ->
             preferences.edit().putBoolean("excludeAffiliate", isChecked).apply()
+            Thread {
+                SupabaseReportSync.uploadAffiliateSetting(this, isChecked)
+            }.start()
 
             Toast.makeText(
                 this,
@@ -2202,7 +2205,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val start = (visibleReports.size - 60).coerceAtLeast(0)
+        val start = (visibleReports.size - 500).coerceAtLeast(0)
         var shownCount = 0
         for (i in visibleReports.size - 1 downTo start) {
             val item = visibleReports[i]

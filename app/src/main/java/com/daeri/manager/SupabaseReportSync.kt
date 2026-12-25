@@ -115,6 +115,19 @@ object SupabaseReportSync {
         put("fingerprint",report.optString("fingerprint"));put("strategy",report.optString("strategy"))
     }
 
+    /** 제휴콜 제외 설정 변경을 PC 리포트 화면에 즉시 동기화한다. */
+    fun uploadAffiliateSetting(context:Context,excludeAffiliate:Boolean) {
+        val report=JSONObject().apply {
+            put("time",System.currentTimeMillis())
+            put("stage","REPORT_SETTINGS")
+            put("source","앱 설정")
+            put("decision",excludeAffiliate.toString())
+            put("detail","제휴콜 제외 설정=${excludeAffiliate}")
+            put("strategy","")
+        }
+        upload(context,report)
+    }
+
     fun upload(context:Context,report:JSONObject) {
         if(!ensureValidSession(context)) {
             Log.w("SupabaseReportSync","자동 업로드 보류: $lastError")
