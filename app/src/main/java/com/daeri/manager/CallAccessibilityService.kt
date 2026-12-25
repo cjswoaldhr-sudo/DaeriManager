@@ -177,6 +177,7 @@ class CallAccessibilityService : AccessibilityService() {
     private val processedCallIdentities = mutableListOf<ProcessedCallIdentity>()
     // 상세 재진입 원인 추적용 순번. 실제 상세 진입/중복 기준 등록 때만 증가한다.
     private var duplicateTraceSequence = 0L
+    private val duplicateGuardBlockedTraceKeys = mutableSetOf<String>()
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -1332,6 +1333,21 @@ class CallAccessibilityService : AccessibilityService() {
                         pendingCallFare = finalInfo.fare
                         pendingCallOrigin = finalInfo.origin
                         pendingCallDestination = finalInfo.destination
+                    } else {
+                        val traceId = ++duplicateTraceSequence
+                        appendAutomationReport(
+                            stage = "DUPLICATE_GUARD_REGISTER_FAILED",
+                            origin = pendingCallOrigin,
+                            destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+                            fare = pendingCallFare,
+                            decision = "2차 판정 정보가 없어 중복 기준 미등록",
+                            detail = "추적번호=$traceId; 출처=${pendingCallSource.ifBlank { "미확인" }}; 2차 판정 결과가 null이라 rememberProcessedCall 호출 불가; 고객출발지 후보=${pendingDetailOrigin.ifBlank { "비어 있음" }}; 목적지=${pendingDetailDestination.ifBlank { "비어 있음" }}; 금액=${pendingCallFare ?: "없음"}; 저장된 중복 기준 수=${processedCallIdentities.size}",
+                            fingerprint = pendingCallFingerprint,
+                            source = pendingCallSource,
+                            actualOrigin = pendingActualOrigin,
+                            detailOrigin = pendingDetailOrigin,
+                            detailDestination = pendingDetailDestination
+                        )
                     }
                     val reason = finalInfo?.decision ?: "상세 콜 정보 분석 실패"
                     if (finalInfo == null) {
@@ -1465,6 +1481,22 @@ class CallAccessibilityService : AccessibilityService() {
                     TAG_RESULT,
                     "동일 콜 중복 진입 차단: 고객출발지=${info.customerOrigin}, 목적지=${info.destination}, 금액=${info.fare}원"
                 )
+                val blockedIdentity = createProcessedCallIdentity(info)
+                val blockedKey = blockedIdentity?.let { "${it.customerOrigin}|${it.destination}|${it.fare}" }
+                if (blockedKey != null && duplicateGuardBlockedTraceKeys.add(blockedKey)) {
+                    if (duplicateGuardBlockedTraceKeys.size > 1000) duplicateGuardBlockedTraceKeys.clear()
+                    appendAutomationReport(
+                        stage = "DUPLICATE_GUARD_BLOCKED",
+                        origin = info.origin,
+                        destination = info.destination,
+                        fare = info.fare,
+                        decision = "기존 중복 기준과 일치하여 상세 진입 차단",
+                        detail = "고객출발지=${blockedIdentity.customerOrigin}; 목적지=${blockedIdentity.destination}; 금액=${blockedIdentity.fare}; 저장된 중복 기준 수=${processedCallIdentities.size}",
+                        fingerprint = fingerprint,
+                        source = "하단 일반 콜카드",
+                        actualOrigin = currentOrigin
+                    )
+                }
                 return@forEach
             }
 
