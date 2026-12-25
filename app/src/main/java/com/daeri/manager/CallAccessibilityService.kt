@@ -102,8 +102,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastButtonDump = ""
     private var lastOriginDistanceLog = ""
     private var lastOriginDistanceSettingsLog = ""
-    // 하단 콜카드 고객 출발지 추출 진단은 동일 카드에서 반복 기록하지 않는다.
-    private val lowerOriginExtractionLogs = mutableSetOf<String>()
+    // 상단 팝업과 하단 콜카드의 고객 출발지 추출 진단은 동일 화면에서 반복 기록하지 않는다.
+    private val callOriginExtractionLogs = mutableSetOf<String>()
 
     private val lastRuleDiagnosticByCall = mutableMapOf<String, String>()
 
@@ -3432,25 +3432,28 @@ class CallAccessibilityService : AccessibilityService() {
         }
         val customerOrigin = customerOriginItem?.let { normalizedItemText(it) }.orEmpty()
 
-        // 150ms 자동화 반복 중 로그가 쌓이지 않도록 카드 원문이 바뀐 경우에만 기록한다.
-        if (entryOnly && source == "하단 콜카드 1차 진입 판정") {
-            val extractionLogKey = items.joinToString("|") {
+        // 150ms 자동화 반복 중 로그가 쌓이지 않도록 화면 원문이 바뀐 경우에만 기록한다.
+        if (entryOnly &&
+            (source == "하단 콜카드 1차 진입 판정" ||
+                source == "상단 팝업 1차 진입 판정")
+        ) {
+            val extractionLogKey = source + "|" + items.joinToString("|") {
                 it.text + "@" + it.bounds.toShortString()
             }
-            if (lowerOriginExtractionLogs.add(extractionLogKey)) {
-                if (lowerOriginExtractionLogs.size > 1000) {
-                    lowerOriginExtractionLogs.clear()
+            if (callOriginExtractionLogs.add(extractionLogKey)) {
+                if (callOriginExtractionLogs.size > 1000) {
+                    callOriginExtractionLogs.clear()
                 }
-                val rawCardItems = items.joinToString(" | ") {
+                val rawScreenItems = items.joinToString(" | ") {
                     "${it.text}@${it.bounds.toShortString()}"
-                }.take(1000)
+                }.take(1500)
                 Log.d(
                     TAG_RESULT,
-                    "하단 고객 출발지 추출 위치: " +
+                    "${source} 고객 출발지 추출 위치: " +
                         "추출값=${customerOrigin.ifBlank { "추출 실패" }}, " +
                         "출발라벨좌표=${originLabel?.bounds?.toShortString() ?: "라벨 없음"}, " +
                         "추출텍스트좌표=${customerOriginItem?.bounds?.toShortString() ?: "위치 없음"}, " +
-                        "카드원문=$rawCardItems"
+                        "화면원문=$rawScreenItems"
                 )
             }
         }
