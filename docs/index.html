@@ -122,7 +122,7 @@ function prepareVisibleReports(items){
   if(d2&&d2!==d1)combined.detail=[d2,d1].filter(Boolean).join(';');
   unique[idx]=combined;
  }
- return unique.sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0));
+ return unique.sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0)).slice(0,500);
 }
 function enrichPcReport(item,all){
  const out={...item};
@@ -197,7 +197,7 @@ function renderReports(){
 }
 async function load(){
  if(loading||!db)return;loading=true;$('refresh').disabled=true;$('refresh').textContent='불러오는 중…';
- try{const {data,error}=await db.from('automation_reports').select('*').order('event_time',{ascending:false}).limit(500);if(error)throw error;allReports=data||[];const visible=prepareVisibleReports(allReports);$('total').textContent=visible.length;$('accepted').textContent=visible.filter(isAccepted).length;$('rejected').textContent=visible.filter(x=>String(x.secondStageDecision||x.decision||'').includes('제외')).length;renderReports();$('updated').textContent='마지막 업데이트 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+ try{const {data,error}=await db.from('automation_reports').select('*').order('event_time',{ascending:false}).limit(3000);if(error)throw error;allReports=data||[];const visible=prepareVisibleReports(allReports);$('total').textContent=visible.length;$('accepted').textContent=visible.filter(isAccepted).length;$('rejected').textContent=visible.filter(x=>String(x.secondStageDecision||x.decision||'').includes('제외')).length;renderReports();$('updated').textContent='마지막 업데이트 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
  catch(e){$('reports').innerHTML='<div class="empty"><strong>보고서를 불러오지 못했습니다.</strong>'+esc(e.message||e)+'</div>';}
  finally{loading=false;$('refresh').disabled=false;$('refresh').textContent='↻ 새로고침';}
 }
