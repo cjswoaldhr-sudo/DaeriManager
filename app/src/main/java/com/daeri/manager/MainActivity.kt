@@ -1706,12 +1706,15 @@ class MainActivity : AppCompatActivity() {
     // 1차 진입 판정과 그 외 진단 기록은 저장소에 남겨 상세 진단에 사용한다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
         val stage = item.optString("stage")
+        val isFirstStageRejected = stage == "FIRST_STAGE_REJECTED"
         val isLegacyFinalDecision =
             stage == "CALL_DECISION" &&
                 item.optString("source") == "상세페이지 2차 최종 판정"
-        if (stage != "DETAIL_SECOND_STAGE_FINAL" && !isLegacyFinalDecision) {
+        if (!isFirstStageRejected && stage != "DETAIL_SECOND_STAGE_FINAL" && !isLegacyFinalDecision) {
             return false
         }
+        // 1차 거절 기록은 제휴콜 제외 설정과 블랙리스트 여부에 관계없이 감사용으로 표시한다.
+        if (isFirstStageRejected) return true
         // 목적지 블랙리스트는 1차 상세 진입 게이트에서 제외되므로 사용자 보고서에는 표시하지 않는다.
         val decisionText = item.optString("decision") + " " + item.optString("secondStageDecision")
         if (decisionText.contains("목적지 블랙리스트")) return false
@@ -1780,6 +1783,7 @@ class MainActivity : AppCompatActivity() {
     private fun isAutomationDiagnosticRow(item: JSONObject): Boolean =
         item.optString("stage") in setOf(
             "CALL_DECISION", "AUTOMATION_CALL_DECISION", "DETAIL_SECOND_STAGE_FINAL",
+            "FIRST_STAGE_REJECTED",
             "DETAIL_SECOND_STAGE_REJECTED", "DETAIL_SECOND_STAGE_ACCEPT_CANDIDATE",
             "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
             "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
@@ -2075,6 +2079,7 @@ class MainActivity : AppCompatActivity() {
 
             fun stageName(stage: String): String = when (stage) {
                 "DETAIL_SECOND_STAGE_FINAL" -> "2차 최종 판정"
+                "FIRST_STAGE_REJECTED" -> "1차 진입 차단"
                 "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
@@ -2224,6 +2229,7 @@ class MainActivity : AppCompatActivity() {
             val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
             val stage = when (item.optString("stage")) {
                 "DETAIL_SECOND_STAGE_FINAL" -> "2차 최종 판정"
+                "FIRST_STAGE_REJECTED" -> "1차 진입 차단"
                 "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
@@ -2244,7 +2250,11 @@ class MainActivity : AppCompatActivity() {
                 .ifBlank { "확인 불가" }
             // 상세 출발지를 읽지 못했으면 실제 출발지를 대신 표시하지 않는다.
             val detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty()
-                .ifBlank { "확인 불가" }
+                .ifBlank {
+                    if (item.optString("stage") == "FIRST_STAGE_REJECTED") {
+                        item.optString("origin").ifBlank { "확인 불가" }
+                    } else "확인 불가"
+                }
             val destination = item.optString("destination").takeUnless { it == "null" }.orEmpty()
             val detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty()
             val fare = if (item.isNull("fare")) "금액 미확인" else "%,d원".format(item.optInt("fare"))
@@ -2272,6 +2282,9 @@ class MainActivity : AppCompatActivity() {
                 detailLines.add("2차 최종 판정: $decision")
             } else if (item.optString("secondStageDecision").isNotBlank()) {
                 detailLines.add("2차 최종 판정: ${item.optString("secondStageDecision")}")
+            }
+            if (item.optString("stage") == "FIRST_STAGE_REJECTED") {
+                detailLines.add("판정 단계: 1차 진입 차단")
             }
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")
             if (values.containsKey("제휴")) detailLines.add("제휴콜: ${yesNo("제휴")}")
@@ -2367,7 +2380,8 @@ class MainActivity : AppCompatActivity() {
             }
             val reportDateTime = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.KOREA)
                 .format(java.util.Date(item.optLong("time")))
-            addReportText("[$reportDateTime] $strategy · 콜 판정 완료 · $reportSource", 0xFF687385.toInt(), 11f, true)
+            val reportStageLabel = if (item.optString("stage") == "FIRST_STAGE_REJECTED") "1차 진입 차단" else "콜 판정 완료"
+            addReportText("[$reportDateTime] $strategy · $reportStageLabel · $reportSource", 0xFF687385.toInt(), 11f, true)
             addReportText("단가: $fare", 0xFF202A38.toInt(), 16f, true, 5)
             addReportText("실제출발지 : $actualOrigin", 0xFF687385.toInt(), 13f, true, 8)
             addReportText("출   발   지 : ${detailOrigin.ifBlank { "확인 불가" }}", 0xFF65A844.toInt(), 13f, true, 4)

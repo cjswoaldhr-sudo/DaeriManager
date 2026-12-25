@@ -1980,6 +1980,18 @@ class CallAccessibilityService : AccessibilityService() {
             detail = "운행 표식 감지; 제휴=${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
             fingerprint = fingerprint
         )
+        if (info.decision.startsWith("제외")) {
+            appendAutomationReport(
+                stage = "FIRST_STAGE_REJECTED",
+                origin = currentOrigin,
+                fare = fare,
+                decision = info.decision,
+                detail = "상단 팝업 1차 제휴 제외; 제휴=${isAffiliate}; 원본 텍스트=[${rawText}]",
+                fingerprint = fingerprint,
+                source = "상단 팝업",
+                actualOrigin = currentOrigin
+            )
+        }
         val screenBounds = Rect()
         root.getBoundsInScreen(screenBounds)
         if (bounds.isEmpty || screenBounds.isEmpty ||
@@ -3165,6 +3177,7 @@ class CallAccessibilityService : AccessibilityService() {
     // 반복 기록을 줄여도 되는 단계 (판정 결과 기록)
     private val reportCollapseStages = setOf(
         "CALL_DECISION",
+        "FIRST_STAGE_REJECTED",
         "PARSE_INCOMPLETE",
         "LOWER_CARD_SCAN",
         "LOWER_CARD_ANALYSIS_NULL",
@@ -3256,6 +3269,20 @@ class CallAccessibilityService : AccessibilityService() {
 
             val effectiveSource = source.ifBlank {
                 if (stage.startsWith("POPUP_")) "상단 팝업" else ""
+            }
+
+            // 1차 거절은 같은 콜이 반복 스캔되어도 10분 동안 한 건만 표시한다.
+            if (stage == "FIRST_STAGE_REJECTED" && fingerprint.isNotBlank()) {
+                val buffer = loadReportBuffer()
+                val duplicate = buffer.asReversed().any { saved ->
+                    if (saved.optString("stage") != stage) return@any false
+                    if (saved.optString("source") != effectiveSource) return@any false
+                    if (saved.optString("decision") != decision) return@any false
+                    if (saved.optString("fingerprint") != fingerprint) return@any false
+                    val age = now - saved.optLong("time", 0L)
+                    age in 0 until reportRepeatWindowMs
+                }
+                if (duplicate) return
             }
 
             // 같은 출처 안에서만 동일 콜 판정을 중복 제거한다.
@@ -3626,7 +3653,7 @@ class CallAccessibilityService : AccessibilityService() {
                 "[1차 진입 게이트] 출처=$source, 목적지=$destination, 결과=$entryDecision"
             )
 
-            return CallInfo(
+            val entryInfo = CallInfo(
                 origin = origin,
                 destination = destination,
                 fare = fare,
@@ -3636,6 +3663,22 @@ class CallAccessibilityService : AccessibilityService() {
                 distance = distance,
                 decision = entryDecision
             )
+
+            if (entryDecision.startsWith("제외")) {
+                appendAutomationReport(
+                    stage = "FIRST_STAGE_REJECTED",
+                    origin = origin,
+                    destination = destination,
+                    fare = fare,
+                    decision = entryDecision,
+                    detail = "1차 진입 단계에서 제외됨; 제휴=${isAffiliate}; 블랙리스트=${matchedBlacklistWord ?: "없음"}; 거리=${distance}; 발견유형=${source}",
+                    fingerprint = createFingerprint(entryInfo),
+                    source = source,
+                    actualOrigin = currentOrigin
+                )
+            }
+
+            return entryInfo
         }
 
         fun selectRule(rules: List<LongDistanceRule>): RuleSelection {
