@@ -102,6 +102,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var lastButtonDump = ""
     private var lastOriginDistanceLog = ""
     private var lastOriginDistanceSettingsLog = ""
+    // 하단 콜카드 고객 출발지 추출 진단은 동일 카드에서 반복 기록하지 않는다.
+    private val lowerOriginExtractionLogs = mutableSetOf<String>()
 
     private val lastRuleDiagnosticByCall = mutableMapOf<String, String>()
 
@@ -3402,6 +3404,55 @@ class CallAccessibilityService : AccessibilityService() {
         val destination = destinationOverride?.takeIf { it.isNotBlank() }
             ?: parsedDestination.takeIf { it.isNotBlank() }
             ?: baseInfo?.destination.orEmpty()
+
+        // 하단 콜카드에 표시된 고객 출발지(축약 주소)를 별도 변수로 추출한다.
+        // '출발/출발지' 라벨 오른쪽 같은 행의 텍스트를 우선 사용한다.
+        val originLabel = items.firstOrNull { item ->
+            normalizedItemText(item) == "출발" ||
+                normalizedItemText(item) == "출발지"
+        }
+        val customerOriginItem = originLabel?.let { label ->
+            items.filter { item ->
+                val value = normalizedItemText(item)
+                val bounds = item.bounds
+                val labelBounds = label.bounds
+                val sameRow = kotlin.math.abs(bounds.centerY() - labelBounds.centerY()) <=
+                    (labelBounds.height().coerceAtLeast(1) * 2)
+                bounds.centerX() > labelBounds.centerX() &&
+                    value.length >= 2 &&
+                    !isPopupMetaText(value)
+            }.minWithOrNull(
+                compareBy<TextItem> {
+                    kotlin.math.abs(it.bounds.centerY() - label.bounds.centerY())
+                }.thenByDescending {
+                    normalizedItemText(it).length
+                }
+            )
+        }
+        val customerOrigin = customerOriginItem?.let { normalizedItemText(it) }.orEmpty()
+
+        // 150ms 자동화 반복 중 로그가 쌓이지 않도록 카드 원문이 바뀐 경우에만 기록한다.
+        if (entryOnly && source == "하단 콜카드 1차 진입 판정") {
+            val extractionLogKey = items.joinToString("|") {
+                it.text + "@" + it.bounds.toShortString()
+            }
+            if (lowerOriginExtractionLogs.add(extractionLogKey)) {
+                if (lowerOriginExtractionLogs.size > 1000) {
+                    lowerOriginExtractionLogs.clear()
+                }
+                val rawCardItems = items.joinToString(" | ") {
+                    "${it.text}@${it.bounds.toShortString()}"
+                }.take(1000)
+                Log.d(
+                    TAG_RESULT,
+                    "하단 고객 출발지 추출 위치: " +
+                        "추출값=${customerOrigin.ifBlank { "추출 실패" }}, " +
+                        "출발라벨좌표=${originLabel?.bounds?.toShortString() ?: "라벨 없음"}, " +
+                        "추출텍스트좌표=${customerOriginItem?.bounds?.toShortString() ?: "위치 없음"}, " +
+                        "카드원문=$rawCardItems"
+                )
+            }
+        }
 
         val origin = baseInfo?.origin?.takeIf { it.isNotBlank() } ?: currentOrigin
         val settings = decisionSettings
