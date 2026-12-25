@@ -77,7 +77,7 @@ function formatMobileReportTime(v){const d=new Date(Number(v));if(Number.isNaN(d
 function formatTime(v){const n=Number(v);const d=new Date(Number.isFinite(n)?(n<1000000000000?n*1000:n):v);return Number.isNaN(d.getTime())?'시간 확인 불가':d.toLocaleString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}
 function normCallText(v){return String(v??'').toLowerCase().replace(/[\s,，]/g,'');}
 function isPopupReport(x){return String(x.stage||'').startsWith('POPUP_')||String(x.source||'').includes('상단 팝업')||String(x.detail||'').includes('발견유형=상단 팝업')||String(x.detail||'').includes('선택출처=상단 팝업');}
-function isVisibleCallReport(x){return ['CALL_DECISION','AUTOMATION_CALL_DECISION'].includes(x.stage);}
+function isVisibleCallReport(x){return x.stage==='DETAIL_SECOND_STAGE_FINAL';}
 function isAffiliateReport(x){
  const detail=String(x.detail||'')+';'+String(x.secondStageDetail||'');
  return /(?:^|[;,])\s*제휴\s*=\s*true(?:[;,]|$)/.test(detail)||String(x.decision||'').includes('제외: 제휴 콜')||String(x.secondStageDecision||'').includes('제외: 제휴 콜');
@@ -85,41 +85,21 @@ function isAffiliateReport(x){
 function prepareVisibleReports(items){
  const setting=items.filter(x=>x.stage==='REPORT_SETTINGS').sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0))[0];
  const excludeAffiliate=setting?String(setting.decision).toLowerCase()==='true':true;
- let rows=items.filter(isVisibleCallReport).filter(x=>!(excludeAffiliate&&isAffiliateReport(x))).map(x=>({...x}));
- const consumed=new Set();
- for(let j=0;j<rows.length;j++){
-  if(consumed.has(j))continue;
-  const second=rows[j],decision=String(second.decision||'');
-  if(decision.includes('상세 확인'))continue;
-  const dest=normCallText(second.destination),fare=Number(second.fare??-1);
-  if(!dest)continue;
-  let best=-1,bestGap=Infinity;
-  for(let i=0;i<rows.length;i++){
-   if(i===j||consumed.has(i))continue;
-   const first=rows[i],fd=String(first.decision||''),firstDest=normCallText(first.destination);
-   const gap=Math.abs(Number(second.event_time||0)-Number(first.event_time||0));
-   if(isPopupReport(first)!==isPopupReport(second)||!fd.includes('수락 후보')||!fd.includes('상세 확인')||Number(first.fare??-1)!==fare||gap>120000||!firstDest||!(firstDest===dest||firstDest.includes(dest)||dest.includes(firstDest)))continue;
-   if(gap<bestGap){best=i;bestGap=gap;}
-  }
-  if(best>=0){
-   const first=rows[best];first.secondStageDecision=decision;first.secondStageTime=second.event_time;
-   if(second.detail)first.secondStageDetail=second.detail;
-   if(second.detail_destination)first.detail_destination=second.detail_destination;
-   if(second.detail_origin)first.detail_origin=second.detail_origin;
-   consumed.add(j);
-  }
- }
- rows=rows.filter((_,i)=>!consumed.has(i));
+ const rows=items.filter(isVisibleCallReport).filter(x=>!(excludeAffiliate&&isAffiliateReport(x))).map(x=>({...x}));
  const unique=[];
  for(const item of rows){
-  const idx=unique.findIndex(prev=>isPopupReport(prev)===isPopupReport(item)&&normCallText(prev.destination)===normCallText(item.destination)&&Number(prev.fare??-1)===Number(item.fare??-1)&&Math.abs(Number(prev.event_time||0)-Number(item.event_time||0))<=600000);
+  const idx=unique.findIndex(prev=>
+   isPopupReport(prev)===isPopupReport(item)&&
+   normCallText(prev.destination)===normCallText(item.destination)&&
+   Number(prev.fare??-1)===Number(item.fare??-1)&&
+   Math.abs(Number(prev.event_time||0)-Number(item.event_time||0))<=600000
+  );
   if(idx<0){unique.push(item);continue;}
   const prev=unique[idx],itemNewer=Number(item.event_time||0)>Number(prev.event_time||0);
-  const preferred=isPopupReport(item)!==isPopupReport(prev)?(isPopupReport(item)?item:prev):(itemNewer?item:prev);
-  const other=preferred===item?prev:item,combined={...preferred};
-  ['secondStageDecision','secondStageDetail','detail_origin','detail_destination'].forEach(key=>{if(!combined[key]&&other[key])combined[key]=other[key];});
-  const d1=String(preferred.detail||''),d2=String(other.detail||'');
-  if(d2&&d2!==d1)combined.detail=[d2,d1].filter(Boolean).join(';');
+  const preferred=itemNewer?item:prev,other=itemNewer?prev:item,combined={...preferred};
+  ['actual_origin','detail_origin','detail_destination','detailAddressTiming','detailDecisionTiming','detailCloseTiming'].forEach(key=>{
+   if(!combined[key]&&other[key])combined[key]=other[key];
+  });
   unique[idx]=combined;
  }
  return unique.sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0)).slice(0,500);

@@ -1700,10 +1700,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // 자동화 판정보고서에는 최종 콜 판정만 표시한다.
-    // 제휴 콜 제외가 켜져 있으면 제휴 콜은 보고서에서도 숨긴다.
+    // 사용자 보고서에는 상세 화면에서 완료된 2차 최종 판정만 표시한다.
+    // 1차 진입 판정과 그 외 진단 기록은 저장소에 남겨 상세 진단에 사용한다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
-        if (item.optString("stage") !in setOf("CALL_DECISION", "AUTOMATION_CALL_DECISION")) {
+        if (item.optString("stage") != "DETAIL_SECOND_STAGE_FINAL") {
             return false
         }
         val detail = item.optString("detail")
@@ -1770,7 +1770,9 @@ class MainActivity : AppCompatActivity() {
     // 메인 화면의 자동화 진단 요약/진단 CSV는 기존 상세 기록을 계속 사용한다.
     private fun isAutomationDiagnosticRow(item: JSONObject): Boolean =
         item.optString("stage") in setOf(
-            "CALL_DECISION", "AUTOMATION_CALL_DECISION", "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
+            "CALL_DECISION", "AUTOMATION_CALL_DECISION", "DETAIL_SECOND_STAGE_FINAL",
+            "DETAIL_SECOND_STAGE_REJECTED", "DETAIL_SECOND_STAGE_ACCEPT_CANDIDATE",
+            "CALL_TIMING", "DETAIL_ENTER_CLICKED", "DETAIL_ENTER_FAILED",
             "ACCEPT_CLICKED", "POPUP_ACCEPT_CLICKED", "POPUP_SELECT_CLICK_FAILED",
             "DETAIL_TIMEOUT", "PARSE_INCOMPLETE", "CANDIDATE_SELECTED",
             "CANDIDATE_NOT_SELECTED", "POPUP_PARSE_FAILED", "POPUP_PARSE_REJECTED",
@@ -2063,6 +2065,7 @@ class MainActivity : AppCompatActivity() {
                 "\"" + value.replace("\"", "\"\"") + "\""
 
             fun stageName(stage: String): String = when (stage) {
+                "DETAIL_SECOND_STAGE_FINAL" -> "2차 최종 판정"
                 "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "DETAIL_ENTER_CLICKED" -> "상세 진입 시도"
@@ -2190,11 +2193,9 @@ class MainActivity : AppCompatActivity() {
 
         val allReportItems = (0 until reports.length()).mapNotNull { reports.optJSONObject(it) }
         val visibleReports = uniqueAutomationReports(
-            mergeTwoStageAutomationReports(
-                allReportItems
-                    .filter { isUserFacingAutomationReport(it) }
-                    .map { enrichAutomationReport(it, allReportItems) }
-            )
+            allReportItems
+                .filter { isUserFacingAutomationReport(it) }
+                .map { enrichAutomationReport(it, allReportItems) }
         )
         if (visibleReports.isEmpty()) {
             AlertDialog.Builder(this)
@@ -2213,6 +2214,7 @@ class MainActivity : AppCompatActivity() {
                 .format(java.util.Date(item.optLong("time")))
             val strategy = if (item.optString("strategy") == "SELECTIVE") "상세확인" else "즉시처리"
             val stage = when (item.optString("stage")) {
+                "DETAIL_SECOND_STAGE_FINAL" -> "2차 최종 판정"
                 "CALL_DECISION", "AUTOMATION_CALL_DECISION" -> "콜 판정"
                 "CALL_TIMING" -> "처리시간"
                 "CANDIDATE_SELECTED" -> "자동 처리 대상 선정"
@@ -2257,7 +2259,9 @@ class MainActivity : AppCompatActivity() {
             // 2차 판정이 있으면 카드 상단의 최종 판정결과는 반드시 2차 결과를 사용한다.
             val decision = item.optString("secondStageDecision").ifBlank { firstStageDecision }
             val detailLines = mutableListOf<String>()
-            if (item.optString("secondStageDecision").isNotBlank()) {
+            if (item.optString("stage") == "DETAIL_SECOND_STAGE_FINAL") {
+                detailLines.add("2차 최종 판정: $decision")
+            } else if (item.optString("secondStageDecision").isNotBlank()) {
                 detailLines.add("2차 최종 판정: ${item.optString("secondStageDecision")}")
             }
             detailLines.add("발견유형: ${item.optString("source").ifBlank { "확인 불가" }}")

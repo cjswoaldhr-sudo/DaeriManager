@@ -122,6 +122,7 @@ class CallAccessibilityService : AccessibilityService() {
     private var pendingDetailDestination = ""
     private var pendingActualOrigin = ""
     private var pendingCallOrigin = ""
+    private var pendingCallSource = ""
     private var pendingCallDestination = ""
     private var pendingCallFare: Int? = null
     private var pendingCallFingerprint = ""
@@ -1124,6 +1125,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailDestination = ""
         pendingActualOrigin = ""
         pendingCallOrigin = ""
+        pendingCallSource = ""
         pendingCallDestination = ""
         pendingCallFare = null
         pendingCallFingerprint = ""
@@ -1191,6 +1193,21 @@ class CallAccessibilityService : AccessibilityService() {
             val now = System.currentTimeMillis()
             if (now - pendingSince > 15000L) {
                 Log.w(TAG_ACTION, "상세 화면 처리 시간 초과. 수락하지 않고 상세 화면을 닫습니다.")
+                if (!pendingDetailFinalDecisionPassed) {
+                    appendAutomationReport(
+                        stage = "DETAIL_SECOND_STAGE_FINAL",
+                        origin = pendingCallOrigin,
+                        destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+                        fare = pendingCallFare,
+                        decision = "제외: 상세 처리 시간 초과",
+                        detail = "상세 화면에서 2차 판정 완료 전 처리 시간 초과",
+                        fingerprint = pendingCallFingerprint,
+                        source = pendingCallSource,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = pendingDetailOrigin,
+                        detailDestination = pendingDetailDestination
+                    )
+                }
                 appendAutomationReport("DETAIL_TIMEOUT", detail = "상세 화면 최종 판정/버튼 처리 15초 초과")
                 closeRejectedDetail(
                     root, "상세 화면 처리 시간 초과",
@@ -1234,6 +1251,19 @@ class CallAccessibilityService : AccessibilityService() {
                         if (pendingDetailDestination.isBlank()) add("목적지")
                     }.joinToString(" 및 ")
                     Log.w(TAG_ACTION, "[상세주소] $missing 주소 추출 실패. 수락하지 않고 닫습니다.")
+                    appendAutomationReport(
+                        stage = "DETAIL_SECOND_STAGE_FINAL",
+                        origin = pendingCallOrigin,
+                        destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+                        fare = pendingCallFare,
+                        decision = "제외: 상세주소 추출 실패",
+                        detail = "2차 상세주소 확인 실패: $missing 주소 추출 실패",
+                        fingerprint = pendingCallFingerprint,
+                        source = pendingCallSource,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = pendingDetailOrigin,
+                        detailDestination = pendingDetailDestination
+                    )
                     closeRejectedDetail(root, "상세 $missing 주소 추출 실패")
                     return
                 }
@@ -1248,6 +1278,19 @@ class CallAccessibilityService : AccessibilityService() {
             if (!pendingDetailFinalDecisionPassed) {
                 val baseInfo = pendingCallInfo
                 if (baseInfo == null) {
+                    appendAutomationReport(
+                        stage = "DETAIL_SECOND_STAGE_FINAL",
+                        origin = pendingCallOrigin,
+                        destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+                        fare = pendingCallFare,
+                        decision = "제외: 상세 원본 콜 정보 없음",
+                        detail = "상세 화면 2차 판정에 필요한 원본 콜 정보가 없음",
+                        fingerprint = pendingCallFingerprint,
+                        source = pendingCallSource,
+                        actualOrigin = pendingActualOrigin,
+                        detailOrigin = pendingDetailOrigin,
+                        detailDestination = pendingDetailDestination
+                    )
                     closeRejectedDetail(root, "상세 2차 판정에 필요한 원본 콜 정보 없음")
                     return
                 }
@@ -1255,9 +1298,10 @@ class CallAccessibilityService : AccessibilityService() {
                 val finalInfo = analyzeCallInternal(
                     root,
                     allowEmbeddedPopupValues = true,
-                    source = "상세페이지 2차 최종 판정",
+                    source = pendingCallSource.ifBlank { "하단 일반 콜카드" },
                     baseInfo = baseInfo,
-                    destinationOverride = pendingDetailDestination
+                    destinationOverride = pendingDetailDestination,
+                    finalStage = true
                 )
                 pendingDetailDecisionCompletedAtElapsedMs = SystemClock.elapsedRealtime()
                 val addressToDecisionMs = if (pendingDetailAddressCapturedAtElapsedMs > 0L) (pendingDetailDecisionCompletedAtElapsedMs - pendingDetailAddressCapturedAtElapsedMs).coerceAtLeast(0L) else -1L
@@ -1277,6 +1321,21 @@ class CallAccessibilityService : AccessibilityService() {
                         pendingCallDestination = finalInfo.destination
                     }
                     val reason = finalInfo?.decision ?: "상세 콜 정보 분석 실패"
+                    if (finalInfo == null) {
+                        appendAutomationReport(
+                            stage = "DETAIL_SECOND_STAGE_FINAL",
+                            origin = pendingCallOrigin,
+                            destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+                            fare = pendingCallFare,
+                            decision = "제외: 상세 콜 정보 분석 실패",
+                            detail = "상세주소 기준 2차 최종 판정 중 콜 정보 분석 실패",
+                            fingerprint = pendingCallFingerprint,
+                            source = pendingCallSource,
+                            actualOrigin = pendingActualOrigin,
+                            detailOrigin = pendingDetailOrigin,
+                            detailDestination = pendingDetailDestination
+                        )
+                    }
                     Log.w(TAG_ACTION, "상세 2차 판정 탈락: $reason")
                     appendAutomationReport(
                         "DETAIL_SECOND_STAGE_REJECTED",
@@ -1514,6 +1573,7 @@ class CallAccessibilityService : AccessibilityService() {
             pendingDetailDestination = ""
             pendingActualOrigin = currentOrigin
             pendingCallOrigin = info.origin
+            pendingCallSource = "하단 일반 콜카드"
             pendingCallDestination = info.destination
             pendingCallFare = fare
             pendingCallFingerprint = createFingerprint(info)
@@ -1824,6 +1884,7 @@ class CallAccessibilityService : AccessibilityService() {
                     pendingDetailDestination = ""
                     pendingActualOrigin = currentOrigin
                     pendingCallOrigin = info.origin
+                    pendingCallSource = "상단 팝업"
                     pendingCallDestination = info.destination
                     pendingCallFare = info.fare
                     pendingCallFingerprint = createFingerprint(info)
@@ -1970,6 +2031,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailDestination = ""
         pendingActualOrigin = currentOrigin
         pendingCallOrigin = info.origin
+        pendingCallSource = "상단 팝업"
         pendingCallDestination = ""
         pendingCallFare = fare
         pendingCallFingerprint = fingerprint
@@ -2428,6 +2490,7 @@ class CallAccessibilityService : AccessibilityService() {
                 pendingDetailFinalDecisionPassed = false
                 pendingActualOrigin = ""
                 pendingCallOrigin = ""
+                pendingCallSource = ""
                 pendingCallDestination = ""
                 pendingCallFare = null
                 pendingCallInfo = null
@@ -2530,6 +2593,7 @@ class CallAccessibilityService : AccessibilityService() {
         pendingDetailFinalDecisionPassed = false
         pendingActualOrigin = ""
         pendingCallOrigin = ""
+        pendingCallSource = ""
         pendingCallDestination = ""
         pendingCallFare = null
         pendingCallFingerprint = ""
@@ -3277,7 +3341,8 @@ class CallAccessibilityService : AccessibilityService() {
         source: String = "하단 콜카드",
         entryOnly: Boolean = false,
         baseInfo: CallInfo? = null,
-        destinationOverride: String? = null
+        destinationOverride: String? = null,
+        finalStage: Boolean = false
     ): CallInfo? {
         val items = mutableListOf<TextItem>()
         collectTextItems(card, items)
@@ -3405,28 +3470,34 @@ class CallAccessibilityService : AccessibilityService() {
             ?: parsedDestination.takeIf { it.isNotBlank() }
             ?: baseInfo?.destination.orEmpty()
 
-        // 하단 콜카드에 표시된 고객 출발지(축약 주소)를 별도 변수로 추출한다.
-        // '출발/출발지' 라벨 오른쪽 같은 행의 텍스트를 우선 사용한다.
-        val originLabel = items.firstOrNull { item ->
-            normalizedItemText(item) == "출발" ||
-                normalizedItemText(item) == "출발지"
-        }
-        val customerOriginItem = originLabel?.let { label ->
+        // 콜카드 왼쪽 열의 거리 텍스트 바로 아래에 표시되는 고객 출발지(축약 주소)를 추출한다.
+        // 예: 6.4km 아래의 쌍용동. 출발/출발지 라벨은 실제 카드에 표시되지 않는다.
+        val distanceAnchor = items.filter { item ->
+            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE)
+                .matches(normalizedItemText(item))
+        }.minByOrNull { it.bounds.left }
+
+        val customerOriginItem = distanceAnchor?.let { anchor ->
+            val leftAlignmentTolerance = maxOf(24, anchor.bounds.width() / 3)
             items.filter { item ->
                 val value = normalizedItemText(item)
                 val bounds = item.bounds
-                val labelBounds = label.bounds
-                val sameRow = kotlin.math.abs(bounds.centerY() - labelBounds.centerY()) <=
-                    (labelBounds.height().coerceAtLeast(1) * 2)
-                sameRow &&
-                    bounds.centerX() > labelBounds.centerX() &&
+                val belowDistance = bounds.top >= anchor.bounds.centerY()
+                val sameLeftColumn =
+                    kotlin.math.abs(bounds.left - anchor.bounds.left) <= leftAlignmentTolerance
+                val isDistanceText =
+                    Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE)
+                        .matches(value)
+                belowDistance &&
+                    sameLeftColumn &&
                     value.length >= 2 &&
+                    !isDistanceText &&
                     !isPopupMetaText(value)
             }.minWithOrNull(
                 compareBy<TextItem> {
-                    kotlin.math.abs(it.bounds.centerY() - label.bounds.centerY())
-                }.thenByDescending {
-                    normalizedItemText(it).length
+                    kotlin.math.abs(it.bounds.top - anchor.bounds.bottom)
+                }.thenBy {
+                    kotlin.math.abs(it.bounds.left - anchor.bounds.left)
                 }
             )
         }
@@ -3451,7 +3522,7 @@ class CallAccessibilityService : AccessibilityService() {
                     TAG_RESULT,
                     "${source} 고객 출발지 추출 위치: " +
                         "추출값=${customerOrigin.ifBlank { "추출 실패" }}, " +
-                        "출발라벨좌표=${originLabel?.bounds?.toShortString() ?: "라벨 없음"}, " +
+                        "거리기준텍스트좌표=${distanceAnchor?.bounds?.toShortString() ?: "거리 텍스트 없음"}, " +
                         "추출텍스트좌표=${customerOriginItem?.bounds?.toShortString() ?: "위치 없음"}, " +
                         "화면원문=$rawScreenItems"
                 )
@@ -3795,7 +3866,7 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         appendAutomationReport(
-            stage = "CALL_DECISION",
+            stage = if (finalStage) "DETAIL_SECOND_STAGE_FINAL" else "CALL_DECISION",
             origin = origin,
             destination = destination,
             fare = fare,
@@ -3814,7 +3885,11 @@ class CallAccessibilityService : AccessibilityService() {
                 append("허용거리=${allowedDistanceKm}km; 실제거리=${actualDistanceKm}km; ")
                 append("발견유형=$source")
             },
-            fingerprint = listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|"),
+            fingerprint = if (finalStage && baseInfo != null) {
+                createFingerprint(baseInfo)
+            } else {
+                listOf(normalizedOrigin, normalizedDestination, fare ?: -1, distance).joinToString("|")
+            },
             source = source,
             actualOrigin = currentOrigin
         )
