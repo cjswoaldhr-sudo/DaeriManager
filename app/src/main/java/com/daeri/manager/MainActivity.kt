@@ -1710,6 +1710,9 @@ class MainActivity : AppCompatActivity() {
         if (stage != "DETAIL_SECOND_STAGE_FINAL" && !isLegacyFinalDecision) {
             return false
         }
+        // 목적지 블랙리스트는 1차 상세 진입 게이트에서 제외되므로 사용자 보고서에는 표시하지 않는다.
+        val decisionText = item.optString("decision") + " " + item.optString("secondStageDecision")
+        if (decisionText.contains("목적지 블랙리스트")) return false
         val detail = item.optString("detail")
         val isAffiliate = Regex("""(?:^|[;,])\s*제휴\s*=\s*true(?:[;,]|$)""")
             .containsMatchIn(detail) || item.optString("decision").contains("제외: 제휴 콜")
