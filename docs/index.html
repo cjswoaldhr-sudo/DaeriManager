@@ -80,7 +80,7 @@ function isPopupReport(x){return String(x.stage||'').startsWith('POPUP_')||Strin
 function isVisibleCallReport(x){return ['CALL_DECISION','AUTOMATION_CALL_DECISION'].includes(x.stage);}
 function isAffiliateReport(x){
  const detail=String(x.detail||'')+';'+String(x.secondStageDetail||'');
- return /(?:^|[;,])\\s*제휴\\s*=\\s*true(?:[;,]|$)/.test(detail)||String(x.decision||'').includes('제외: 제휴 콜')||String(x.secondStageDecision||'').includes('제외: 제휴 콜');
+ return /(?:^|[;,])\s*제휴\s*=\s*true(?:[;,]|$)/.test(detail)||String(x.decision||'').includes('제외: 제휴 콜')||String(x.secondStageDecision||'').includes('제외: 제휴 콜');
 }
 function prepareVisibleReports(items){
  const setting=items.filter(x=>x.stage==='REPORT_SETTINGS').sort((a,b)=>Number(b.event_time||0)-Number(a.event_time||0))[0];
