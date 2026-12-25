@@ -12,17 +12,38 @@
         android:orientation="vertical"
         android:padding="18dp">
 
-        <!-- 상단 타이틀 -->
-        <TextView
+        <!-- 상단 타이틀 및 기준 버전 -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="DAERI MANAGER"
-            android:textColor="#246BCE"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.12"
-            android:gravity="center"
-            android:paddingTop="12dp" />
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingTop="12dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="DAERI MANAGER"
+                android:textColor="#246BCE"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:letterSpacing="0.12"
+                android:gravity="center" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="기준 버전 1.0.0"
+                android:textColor="#24558B"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:background="#EAF2FF"
+                android:paddingLeft="9dp"
+                android:paddingRight="9dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp" />
+        </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
