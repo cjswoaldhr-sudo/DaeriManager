@@ -95,7 +95,8 @@ class MainActivity : AppCompatActivity() {
         val acceptanceDistance: EditText,
         val destinationsContainer: LinearLayout,
         val destinationsToggle: Button,
-        val destinations: MutableList<DestinationViews>
+        val destinations: MutableList<DestinationViews>,
+        val isGlobal: Boolean = false
     )
 
     private data class DestinationPreset(
@@ -1184,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
 
             // 출발지별 자동 수락 거리 검사
             for (group in groups) {
+                if (group.isGlobal) continue
                 val distanceText =
                     group.acceptanceDistance.text.toString().trim()
                 val distance = distanceText.toDoubleOrNull()
@@ -2913,6 +2915,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
         val saved = preferences.getString("longDistanceRules", "[]") ?: "[]"
         val groupedRules =
             linkedMapOf<String, MutableList<SavedDestination>>()
+        val globalBasicRules = mutableListOf<SavedDestination>()
 
         try {
             val array = JSONArray(saved)
@@ -2929,14 +2932,19 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
                 if (destination.isBlank() && price.isBlank()) continue
 
-                groupedRules.getOrPut(origin) { mutableListOf() }
-                    .add(SavedDestination(destination, price, enabled, priority))
+                val savedRule = SavedDestination(destination, price, enabled, priority)
+                if (origin.isBlank() && priority == 1) {
+                    globalBasicRules.add(savedRule)
+                } else {
+                    groupedRules.getOrPut(origin) { mutableListOf() }
+                        .add(savedRule)
+                }
             }
         } catch (e: Exception) {
             android.util.Log.e("DaeriManager", "조건 설정 읽기 실패", e)
         }
 
-        if (groupedRules.isEmpty()) {
+        if (groupedRules.isEmpty() && globalBasicRules.isEmpty()) {
             val oldDestinations =
                 preferences.getString("destination", "불당동, 두정동") ?: ""
             val oldPrice =
@@ -2957,6 +2965,13 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                 }
             }
         }
+
+        addGroup(
+            "",
+            globalBasicRules,
+            DEFAULT_ACCEPTANCE_DISTANCE,
+            isGlobal = true
+        )
 
         if (groupedRules.isEmpty()) {
             addGroup(
@@ -2981,7 +2996,8 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
     private fun addGroup(
         savedOrigin: String,
         savedDestinations: List<SavedDestination>,
-        savedDistanceKm: String = DEFAULT_ACCEPTANCE_DISTANCE
+        savedDistanceKm: String = DEFAULT_ACCEPTANCE_DISTANCE,
+        isGlobal: Boolean = false
     ) {
         val groupContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3093,25 +3109,42 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
 
         groupButtons.addView(
             addDestinationButton,
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                marginEnd = dp(4)
-            }
-        )
-        groupButtons.addView(
-            removeGroupButton,
-            LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                marginStart = dp(4)
-            }
-        )
-
-        groupContainer.addView(originHeaderRow)
-        groupContainer.addView(
-            originInput,
             LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(48)
-            )
+                if (isGlobal) ViewGroup.LayoutParams.MATCH_PARENT else 0,
+                dp(44),
+                if (isGlobal) 0f else 1f
+            ).apply {
+                if (!isGlobal) marginEnd = dp(4)
+            }
         )
+        if (!isGlobal) {
+            groupButtons.addView(
+                removeGroupButton,
+                LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                    marginStart = dp(4)
+                }
+            )
+        }
+
+        if (isGlobal) {
+            groupContainer.addView(TextView(this).apply {
+                text = "전역 기본그룹 · 모든 출발지 공통"
+                textSize = 16f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor("#245EA8"))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(2), dp(4), dp(2), dp(8))
+            })
+        } else {
+            groupContainer.addView(originHeaderRow)
+            groupContainer.addView(
+                originInput,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(48)
+                )
+            )
+        }
         groupContainer.addView(destinationsToggle)
         groupContainer.addView(destinationsContainer)
         groupContainer.addView(
@@ -3131,13 +3164,14 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             distanceInput,
             destinationsContainer,
             destinationsToggle,
-            mutableListOf()
+            mutableListOf(),
+            isGlobal
         )
 
         groups.add(group)
 
         if (savedDestinations.isEmpty()) {
-            addDestination(group, "", "")
+            addDestination(group, "", "", true, if (isGlobal) 1 else 2)
         } else {
             savedDestinations.forEach { saved ->
                 addDestination(
@@ -3300,8 +3334,9 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             priorityButton.contentDescription =
                 if (isDefault) "기본 그룹 규칙" else "개별 그룹 규칙"
         }
-        priorityButton.text = if (savedPriority == 1) "기본 그룹" else "개별 그룹"
+        priorityButton.text = if (group.isGlobal || savedPriority == 1) "기본 그룹" else "개별 그룹"
         updatePriorityStyle()
+        if (group.isGlobal) priorityButton.visibility = ViewGroup.GONE
 
         val destinationInput = createInput("도착지", savedDestination).apply {
             textSize = 14f
@@ -3923,14 +3958,16 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
             val distanceText =
                 group.acceptanceDistance.text.toString().trim()
 
-            // 출발지별 자동 수락 거리 저장
-            distancesArray.put(JSONObject().apply {
-                put("origin", origin)
-                put(
-                    "distance",
-                    distanceText.ifBlank { DEFAULT_ACCEPTANCE_DISTANCE }
-                )
-            })
+            // 전역 기본그룹에는 출발지별 거리 설정이 없다.
+            if (!group.isGlobal) {
+                distancesArray.put(JSONObject().apply {
+                    put("origin", origin)
+                    put(
+                        "distance",
+                        distanceText.ifBlank { DEFAULT_ACCEPTANCE_DISTANCE }
+                    )
+                })
+            }
 
             group.destinations.forEach destinationLoop@{ destination ->
                 val destinationText =
@@ -3948,7 +3985,7 @@ CALL_TREE, BUTTON_DEBUG - 화면 구조 확인용
                     put("enabled", destination.enabled.isChecked)
                     put(
                         "priority",
-                        if (destination.priority.text.toString() == "기본 그룹") 1 else 2
+                        if (group.isGlobal || destination.priority.text.toString() == "기본 그룹") 1 else 2
                     )
                 })
             }
