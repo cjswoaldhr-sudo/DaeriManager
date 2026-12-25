@@ -3780,20 +3780,46 @@ class CallAccessibilityService : AccessibilityService() {
     // --------------------------------------------------
 
     /**
-     * 거절 이력은 콜의 동일성(요금 제외)과 거리 오차 허용치로 비교한다.
-     * 같은 출발/목적지·옵션이고 거리가 500m 이내이며 요금까지 같을 때만
-     * 이미 거절한 동일 버전으로 간주한다. 요금이 바뀌면 반드시 재상세 판정한다.
+     * 하단 카드의 축약 주소와 상세페이지의 전체 주소를 같은 주소로 비교한다.
+     * 읍/면/동/리 또는 도로명 단위가 포함된 축약 주소만 부분 일치를 허용해
+     * 시·구처럼 범위가 넓은 지역명만으로 다른 콜이 묶이지 않게 한다.
      */
-    private fun isRejectedDetailVersion(info: CallInfo): Boolean {
+    private fun isSameCallAddress(first: String, second: String): Boolean {
         fun normalize(value: String): String =
             value.replace('\u00A0', ' ').filterNot { it.isWhitespace() }.trim()
 
+        val normalizedFirst = normalize(first)
+        val normalizedSecond = normalize(second)
+        if (normalizedFirst.isBlank() || normalizedSecond.isBlank()) return false
+        if (normalizedFirst == normalizedSecond) return true
+
+        val shorter = if (normalizedFirst.length <= normalizedSecond.length) {
+            normalizedFirst
+        } else {
+            normalizedSecond
+        }
+        val longer = if (normalizedFirst.length > normalizedSecond.length) {
+            normalizedFirst
+        } else {
+            normalizedSecond
+        }
+
+        val hasSpecificAddressUnit =
+            Regex("(동|읍|면|리|로|길)").containsMatchIn(shorter)
+        return shorter.length >= 3 && hasSpecificAddressUnit && longer.contains(shorter)
+    }
+
+    /**
+     * 거절 이력은 주소(축약/전체 주소 허용), 요금, 콜 옵션과 거리 오차로 비교한다.
+     * 요금이 바뀌면 반드시 재상세 판정한다.
+     */
+    private fun isRejectedDetailVersion(info: CallInfo): Boolean {
         val currentDistanceKm = parseDistanceKm(info.distance) ?: return false
         return rejectedDetailVersions.any { rejected ->
             val rejectedDistanceKm = parseDistanceKm(rejected.distance)
             rejected.fare == info.fare &&
-                normalize(rejected.origin) == normalize(info.origin) &&
-                normalize(rejected.destination) == normalize(info.destination) &&
+                isSameCallAddress(rejected.origin, info.origin) &&
+                isSameCallAddress(rejected.destination, info.destination) &&
                 rejected.isAffiliate == info.isAffiliate &&
                 rejected.hasWaypoint == info.hasWaypoint &&
                 rejected.isRecommendedFare == info.isRecommendedFare &&
