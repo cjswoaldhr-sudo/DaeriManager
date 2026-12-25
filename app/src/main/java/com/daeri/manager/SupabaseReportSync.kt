@@ -1,5 +1,6 @@
 package com.daeri.manager
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import org.json.JSONObject
 import org.json.JSONArray
@@ -11,6 +12,20 @@ object SupabaseReportSync {
         private set
     private const val BASE = "https://ntpcxiilwsxwbfcnrmcd.supabase.co"
     private const val PREF = "DaeriSettings"
+
+    fun deviceLabel(): String {
+        val model = Build.MODEL.orEmpty().trim()
+        val normalized = model.uppercase()
+        val family = when {
+            normalized.startsWith("SM-G98") -> "갤럭시 S20"
+            normalized.startsWith("SM-S92") -> "갤럭시 S24"
+            normalized.startsWith("SM-G78") -> "갤럭시 S20 FE"
+            normalized.startsWith("SM-S721") -> "갤럭시 S24 FE"
+            else -> Build.MANUFACTURER.orEmpty().ifBlank { "기타 기기" }
+        }
+        return if (model.isBlank()) family else "$family ($model)"
+    }
+
     private fun call(context:Context,path:String,method:String,body:Any?,token:String?=null):JSONObject? {
         var c:HttpURLConnection?=null
         lastError = ""
@@ -111,7 +126,13 @@ object SupabaseReportSync {
         put("actual_origin",report.optString("actualOrigin"));put("detail_origin",report.optString("detailOrigin"))
         put("detail_destination",report.optString("detailDestination"))
         if(report.isNull("fare"))put("fare",JSONObject.NULL) else put("fare",report.optInt("fare"))
-        put("decision",report.optString("decision"));put("detail",report.optString("detail"))
+        put("decision",report.optString("decision"))
+        val detail = report.optString("detail")
+        val device = report.optString("device")
+        val detailWithDevice = if (device.isNotBlank() && !Regex("(?:^|[;,])\\s*기기\\s*=").containsMatchIn(detail)) {
+            listOf(detail, "기기=$device").filter { it.isNotBlank() }.joinToString(";")
+        } else detail
+        put("detail",detailWithDevice)
         put("fingerprint",report.optString("fingerprint"));put("strategy",report.optString("strategy"))
     }
 
@@ -123,6 +144,7 @@ object SupabaseReportSync {
             put("source","앱 설정")
             put("decision",excludeAffiliate.toString())
             put("detail","제휴콜 제외 설정=${excludeAffiliate}")
+            put("device",deviceLabel())
             put("strategy","")
         }
         upload(context,report)

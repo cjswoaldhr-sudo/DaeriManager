@@ -3227,6 +3227,7 @@ class CallAccessibilityService : AccessibilityService() {
                 if (fare != null) put("fare", fare) else put("fare", JSONObject.NULL)
                 put("decision", decision)
                 put("detail", detail)
+                put("device", SupabaseReportSync.deviceLabel())
                 put("fingerprint", fingerprint)
                 put("strategy", strategy)
             }

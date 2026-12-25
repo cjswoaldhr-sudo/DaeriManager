@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DaeriManager | 자동화 판정 리포트</title>
-<meta name="daeri-dashboard-version" content="20261225-500건-제휴설정동기화">
+<meta name="daeri-dashboard-version" content="20261225-기기별보고서-화면비우기">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" onerror="this.onerror=null;this.src='https://unpkg.com/@supabase/supabase-js@2';"></script>
 <style>
 :root{--bg:#f4f7fc;--ink:#17243b;--muted:#7d8ba2;--line:#e7edf5;--blue:#316cf4;--navy:#101d35;--green:#12845b;--red:#d34e54;--amber:#b87919;--shadow:0 12px 34px rgba(25,48,86,.07)}
@@ -137,6 +137,11 @@ function enrichPcReport(item,all){
  [['DETAIL_ADDRESS_TIMING','detailAddressTiming'],['DETAIL_DECISION_TIMING','detailDecisionTiming'],['DETAIL_CLOSE_TIMING','detailCloseTiming']].forEach(pair=>{const x=match(pair[0]);if(x)out[pair[1]]=x.detail;});
  return out;
 }
+function reportDevice(item){
+ const raw=String(item.detail||'')+';'+String(item.secondStageDetail||'');
+ const match=raw.match(/(?:^|[;,])\\s*기기\\s*=\\s*([^;,]+)/);
+ return match?match[1].trim():'';
+}
 function renderDetail(detail,item){
  const raw=[detail,item.secondStageDetail].filter(v=>String(v||'').trim()).join(';').trim();
  const values={};
@@ -154,6 +159,7 @@ function renderDetail(detail,item){
   return (isCommon||!origin?'전국 공통':origin)+' / '+(destination||'모든 목적지')+(price?' · 최소 '+price+'원':'');
  };
  const lines=[];
+ if(value('기기'))lines.push(['보고서 기기',value('기기')]);
  if(item.secondStageDecision)lines.push(['2차 최종 판정',item.secondStageDecision]);
  const source=item.source||(
   String(item.stage||'').startsWith('POPUP_')?'상단 팝업':
@@ -194,7 +200,7 @@ function renderReports(){
   const distance=(String(x.detail||'')+';'+String(x.secondStageDetail||'')).match(/(?:^|[;,])\s*실제거리\s*=\s*([^;,]+)/);
   const detailHtml=renderDetail(x.detail||'',x);
   const statusColor=decision.includes('제외')?'bad':(decision.includes('수락')||decision.includes('통과')?'good':'neutral');
-  return '<article class="report"><div class="report-head"><div class="time">['+esc(formatMobileReportTime(x.event_time))+'] '+esc(x.strategy==='SELECTIVE'?'상세확인':'즉시처리')+' · 콜 판정 완료 · '+esc(x.source||'출처 미기록')+'</div><span class="tag '+statusColor+'">'+esc(decisionResult)+'</span></div><div class="mobile-report-main"><div class="mobile-fare">단가: '+esc(fare)+'</div><div class="mobile-address actual-mobile">실제출발지 : '+esc(actual)+'</div><div class="mobile-address origin-mobile">출   발   지 : '+esc(origin)+'</div><div class="mobile-address destination-mobile">목   적   지 : '+esc(dest)+(distance?' ('+esc(distance[1].trim())+')':'')+'</div>'+(x.detail_destination?'<div class="mobile-address destination-mobile">상세목적지 : '+esc(x.detail_destination)+'</div>':'')+'</div><div class="mobile-decision">★ 판정결과 ★: '+esc(decisionResult)+'</div>'+(decisionReason?'<div class="mobile-reason">사유: '+esc(decisionReason)+'</div>':'')+'<section class="details"><div class="details-title">▶ 세부판정내역</div>'+detailHtml+'</section></article>';
+  return '<article class="report"><div class="report-head"><div class="time">['+esc(formatMobileReportTime(x.event_time))+'] '+esc(x.strategy==='SELECTIVE'?'상세확인':'즉시처리')+' · '+(reportDevice(x)?'기기: '+esc(reportDevice(x))+' · ':'')+'콜 판정 완료 · '+esc(x.source||'출처 미기록')+'</div><span class="tag '+statusColor+'">'+esc(decisionResult)+'</span></div><div class="mobile-report-main"><div class="mobile-fare">단가: '+esc(fare)+'</div><div class="mobile-address actual-mobile">실제출발지 : '+esc(actual)+'</div><div class="mobile-address origin-mobile">출   발   지 : '+esc(origin)+'</div><div class="mobile-address destination-mobile">목   적   지 : '+esc(dest)+(distance?' ('+esc(distance[1].trim())+')':'')+'</div>'+(x.detail_destination?'<div class="mobile-address destination-mobile">상세목적지 : '+esc(x.detail_destination)+'</div>':'')+'</div><div class="mobile-decision">★ 판정결과 ★: '+esc(decisionResult)+'</div>'+(decisionReason?'<div class="mobile-reason">사유: '+esc(decisionReason)+'</div>':'')+'<section class="details"><div class="details-title">▶ 세부판정내역</div>'+detailHtml+'</section></article>';
  }).join('')||'<div class="empty"><div class="empty-icon">⌕</div><strong>표시할 보고서가 없습니다.</strong><span>검색어나 판정 필터를 변경해 보세요.</span></div>';
 }
 async function load(){
