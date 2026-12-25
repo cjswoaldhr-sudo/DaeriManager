@@ -1,0 +1,254 @@
+package com.daeri.manager
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Color
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
+/**
+ * 독립형 행정구역 지도 미리보기.
+ * 기존 자동화/콜 분석 로직과 분리된 화면이다.
+ */
+class AdministrativeAreaMapDialog(context: Context) : Dialog(context) {
+
+    private val appContext = context
+    private var mapWebView: WebView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        window?.setBackgroundDrawableResource(android.R.color.white)
+        window?.statusBarColor = Color.rgb(24, 39, 58)
+
+        val webView = WebView(appContext).apply {
+            setBackgroundColor(Color.WHITE)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.loadsImagesAutomatically = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            webChromeClient = WebChromeClient()
+            webViewClient = WebViewClient()
+            loadDataWithBaseURL(
+                "https://map-preview.daeri.local/",
+                MAP_HTML,
+                "text/html",
+                "UTF-8",
+                null
+            )
+        }
+        mapWebView = webView
+        setContentView(
+            webView,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    override fun show() {
+        super.show()
+        window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+    }
+
+    override fun dismiss() {
+        mapWebView?.stopLoading()
+        mapWebView?.loadUrl("about:blank")
+        mapWebView?.destroy()
+        mapWebView = null
+        super.dismiss()
+    }
+
+    companion object {
+        private val MAP_HTML = """
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>천안·아산 행정구역 지도</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:Arial,'Noto Sans KR',sans-serif;color:#182638}
+#app{height:100%;display:flex;flex-direction:column;background:#f4f7fb}
+header{padding:13px 14px 10px;background:#fff;box-shadow:0 2px 8px #13223818;z-index:500}
+h1{font-size:17px;margin:0 0 4px;font-weight:800}
+.sub{font-size:11px;color:#65758a;margin-bottom:10px}
+.search{display:flex;gap:6px}
+input{min-width:0;flex:1;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;font-size:14px;outline:none}
+input:focus{border-color:#2875d0}
+button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;font-size:13px;font-weight:700}
+.quick{display:flex;gap:7px;margin-top:8px}
+.quick button{height:32px;background:#edf4ff;color:#205a9e;border:1px solid #d4e4fa}
+#status{font-size:11px;color:#64748b;margin-top:8px;min-height:14px}
+#results{display:none;max-height:120px;overflow:auto;margin-top:6px;border:1px solid #e1e7ef;border-radius:8px;background:white}
+.result{display:block;width:100%;padding:9px 10px;text-align:left;background:white;color:#25364a;border-radius:0;border-bottom:1px solid #edf1f5;font-weight:500}
+#map{flex:1;min-height:0;z-index:1}
+footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:center}
+.leaflet-popup-content{font-size:13px}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+ <h1>대한민국 · 천안·아산 행정구역 지도</h1>
+ <div class="sub">전국 지도에서 확대해 천안·아산의 법정구역을 확인할 수 있습니다.</div>
+ <div class="search">
+  <input id="query" placeholder="주소 또는 지역명 검색 (예: 아산시 배방읍 북수리)" />
+  <button onclick="searchArea()">검색</button>
+ </div>
+ <div class="quick">
+  <button onclick="zoomCity('천안시')">천안시 보기</button>
+  <button onclick="zoomCity('아산시')">아산시 보기</button>
+  <button onclick="resetMap()">전국 보기</button>
+ </div>
+ <div id="status">전국 지도를 불러오는 중입니다.</div>
+ <div id="results"></div>
+</header>
+<div id="map"></div>
+<footer>기본 지도 © OpenStreetMap · 행정구역 경계: VWorld 기반 공개 GeoJSON 가공자료</footer>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map',{zoomControl:true}).setView([36.35,127.85],7);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+ maxZoom:19,attribution:'© OpenStreetMap contributors'
+}).addTo(map);
+
+const SIG_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/sig.geojson';
+const EMD_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/emd.geojson';
+let cityFeatures=[];
+let emdFeatures=null;
+let cityLayer=null;
+let emdLayer=null;
+let selectedLayer=null;
+let selectedFeature=null;
+let emdLoading=false;
+
+const statusEl=document.getElementById('status');
+const resultsEl=document.getElementById('results');
+function norm(s){return String(s||'').replace(/\s/g,'').replace(/·/g,'').toLowerCase()}
+function propsOf(f){return f&&f.properties?f.properties:{}}
+function fullName(f){
+ const p=propsOf(f);
+ return p.FULL_NM||[p.SIDO_NM,p.SGG_NM,p.EMD_KOR_NM].filter(Boolean).join(' ');
+}
+function setStatus(s){statusEl.textContent=s}
+function cityMatch(f){
+ const p=propsOf(f),n=fullName(f);
+ return (p.SIDO_NM==='충청남도' || n.includes('충청남도')) &&
+   (n.includes('천안시') || n.includes('아산시') || p.SGG_NM==='천안시' || p.SGG_NM==='아산시');
+}
+function styleCity(){return {color:'#2768b2',weight:2.2,opacity:.95,fillColor:'#5b9ce8',fillOpacity:.08}}
+function styleEmd(){return {color:'#64748b',weight:1,opacity:.75,fillColor:'#dbeafe',fillOpacity:.10}}
+function selectedStyle(){return {color:'#e33d4f',weight:3,opacity:1,fillColor:'#ff6475',fillOpacity:.38}}
+
+async function loadCityBoundaries(){
+ if(cityLayer){return}
+ setStatus('천안·아산 시 경계를 불러오는 중입니다.');
+ try{
+  const response=await fetch(SIG_URL);
+  if(!response.ok) throw new Error('경계 데이터 응답 오류');
+  const data=await response.json();
+  cityFeatures=(data.features||[]).filter(cityMatch);
+  cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
+  setStatus('전국 지도 준비 완료 · 천안·아산 경계 표시');
+ }catch(e){setStatus('시 경계 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
+}
+async function loadEmdBoundaries(){
+ if(emdFeatures||emdLoading)return;
+ emdLoading=true;
+ setStatus('천안·아산 읍·면·동·리 경계를 불러오는 중입니다. 처음 한 번은 시간이 걸릴 수 있습니다.');
+ try{
+  const response=await fetch(EMD_URL);
+  if(!response.ok)throw new Error('경계 데이터 응답 오류');
+  const data=await response.json();
+  emdFeatures=(data.features||[]).filter(cityMatch);
+  if(emdLayer)map.removeLayer(emdLayer);
+  emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures},{style:styleEmd}).addTo(map);
+  setStatus('천안·아산 상세 경계 준비 완료 · 지역명을 검색해 보세요.');
+ }catch(e){setStatus('상세 경계 다운로드 실패 · 잠시 후 다시 시도해 주세요.')}
+ finally{emdLoading=false}
+}
+function fitFeature(f){
+ const layer=L.geoJSON(f);
+ const bounds=layer.getBounds();
+ if(bounds.isValid())map.fitBounds(bounds,{padding:[28,28],maxZoom:13});
+}
+function zoomCity(city){
+ loadCityBoundaries().then(()=>{
+  const matches=cityFeatures.filter(f=>fullName(f).includes(city));
+  if(!matches.length){setStatus(city+' 경계를 찾지 못했습니다.');return}
+  const group=L.featureGroup(matches.map(f=>L.geoJSON(f,{style:styleCity})));
+  map.fitBounds(group.getBounds(),{padding:[22,22]});
+  setStatus(city+' 경계를 표시했습니다.');
+ });
+}
+function resetMap(){
+ if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(emdLayer){map.removeLayer(emdLayer);emdLayer=null}
+ selectedFeature=null;
+ map.setView([36.35,127.85],7);
+ resultsEl.style.display='none';
+ setStatus('전국 지도를 보고 있습니다.');
+}
+function showMatches(matches){
+ resultsEl.innerHTML='';
+ if(!matches.length){resultsEl.style.display='none';setStatus('검색한 구역을 찾지 못했습니다. 시·군·구까지 포함해 검색해 주세요.');return}
+ resultsEl.style.display='block';
+ matches.slice(0,12).forEach(f=>{
+  const b=document.createElement('button');
+  b.className='result';b.textContent=fullName(f);
+  b.onclick=()=>selectArea(f);
+  resultsEl.appendChild(b);
+ });
+ if(matches.length>12)setStatus('검색 결과 '+matches.length+'개 · 앞의 12개를 표시합니다.');
+ else setStatus('검색 결과 '+matches.length+'개');
+}
+function selectArea(f){
+ selectedFeature=f;
+ if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(emdLayer)map.removeLayer(emdLayer);
+ emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures||[]},{style:styleEmd}).addTo(map);
+ selectedLayer=L.geoJSON(f,{style:selectedStyle}).addTo(map);
+ fitFeature(f);
+ const name=fullName(f);
+ selectedLayer.bindPopup('<b>'+name+'</b><br>검색한 법정구역').openPopup();
+ resultsEl.style.display='none';
+ setStatus('선택 구역: '+name);
+}
+async function searchArea(){
+ const q=document.getElementById('query').value.trim();
+ if(!q){setStatus('주소나 지역명을 입력해 주세요.');return}
+ await loadEmdBoundaries();
+ if(!emdFeatures){return}
+ const nq=norm(q);
+ let matches=emdFeatures.filter(f=>norm(fullName(f)).includes(nq));
+ if(!matches.length){
+  matches=emdFeatures.filter(f=>{
+   const p=propsOf(f);
+   return norm(p.EMD_KOR_NM).includes(nq) &&
+    (p.SGG_NM==='천안시'||p.SGG_NM==='아산시');
+  });
+ }
+ showMatches(matches);
+ if(matches.length===1)selectArea(matches[0]);
+}
+map.on('zoomend',()=>{
+ if(map.getZoom()>=10)loadEmdBoundaries();
+});
+loadCityBoundaries();
+</script>
+</body>
+</html>
+        """.trimIndent()
+    }
+}
