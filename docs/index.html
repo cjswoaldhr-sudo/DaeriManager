@@ -139,7 +139,7 @@ function enrichPcReport(item,all){
 }
 function reportDevice(item){
  const raw=String(item.detail||'')+';'+String(item.secondStageDetail||'');
- const match=raw.match(/(?:^|[;,])\\s*기기\\s*=\\s*([^;,]+)/);
+ const match=raw.match(/(?:^|[;,])\s*기기\s*=\s*([^;,]+)/);
  return match?match[1].trim():'';
 }
 function renderDetail(detail,item){
