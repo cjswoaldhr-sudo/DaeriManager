@@ -77,7 +77,7 @@ function formatMobileReportTime(v){const d=new Date(Number(v));if(Number.isNaN(d
 function formatTime(v){const n=Number(v);const d=new Date(Number.isFinite(n)?(n<1000000000000?n*1000:n):v);return Number.isNaN(d.getTime())?'시간 확인 불가':d.toLocaleString('ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'});}
 function normCallText(v){return String(v??'').toLowerCase().replace(/[\s,，]/g,'');}
 function isPopupReport(x){return String(x.stage||'').startsWith('POPUP_')||String(x.source||'').includes('상단 팝업')||String(x.detail||'').includes('발견유형=상단 팝업')||String(x.detail||'').includes('선택출처=상단 팝업');}
-function isVisibleCallReport(x){return x.stage==='DETAIL_SECOND_STAGE_FINAL';}
+function isVisibleCallReport(x){return x.stage==='DETAIL_SECOND_STAGE_FINAL'||(x.stage==='CALL_DECISION'&&x.source==='상세페이지 2차 최종 판정');}
 function isAffiliateReport(x){
  const detail=String(x.detail||'')+';'+String(x.secondStageDetail||'');
  return /(?:^|[;,])\s*제휴\s*=\s*true(?:[;,]|$)/.test(detail)||String(x.decision||'').includes('제외: 제휴 콜')||String(x.secondStageDecision||'').includes('제외: 제휴 콜');

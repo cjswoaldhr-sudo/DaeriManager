@@ -1703,7 +1703,11 @@ class MainActivity : AppCompatActivity() {
     // 사용자 보고서에는 상세 화면에서 완료된 2차 최종 판정만 표시한다.
     // 1차 진입 판정과 그 외 진단 기록은 저장소에 남겨 상세 진단에 사용한다.
     private fun isUserFacingAutomationReport(item: JSONObject): Boolean {
-        if (item.optString("stage") != "DETAIL_SECOND_STAGE_FINAL") {
+        val stage = item.optString("stage")
+        val isLegacyFinalDecision =
+            stage == "CALL_DECISION" &&
+                item.optString("source") == "상세페이지 2차 최종 판정"
+        if (stage != "DETAIL_SECOND_STAGE_FINAL" && !isLegacyFinalDecision) {
             return false
         }
         val detail = item.optString("detail")
