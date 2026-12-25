@@ -175,6 +175,8 @@ class CallAccessibilityService : AccessibilityService() {
     private val automationSessionDecisionKeys = mutableSetOf<String>()
     // 고객 출발지+목적지+금액이 같은 콜은 한 자동화 세션에서 상세 진입을 한 번만 허용한다.
     private val processedCallIdentities = mutableListOf<ProcessedCallIdentity>()
+    // 상세 재진입 원인 추적용 순번. 실제 상세 진입/중복 기준 등록 때만 증가한다.
+    private var duplicateTraceSequence = 0L
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -1580,6 +1582,19 @@ class CallAccessibilityService : AccessibilityService() {
                 info.decision, "즉시처리 모드에서 콜 카드 클릭 성공",
                 createFingerprint(info)
             )
+            val entryIdentity = createProcessedCallIdentity(info)
+            val entryTraceId = ++duplicateTraceSequence
+            appendAutomationReport(
+                stage = "DETAIL_ENTRY_IDENTITY_TRACE",
+                origin = info.origin,
+                destination = info.destination,
+                fare = fare,
+                decision = if (entryIdentity == null) "중복 식별값 생성 실패" else "중복 식별값 생성 성공 · 기존 목록과 미일치",
+                detail = "추적번호=$entryTraceId; 출처=하단 일반 콜카드; 고객출발지=${info.customerOrigin.ifBlank { "비어 있음" }}; 목적지=${info.destination}; 금액=${info.fare}; 식별값=${entryIdentity?.let { "${it.customerOrigin}|${it.destination}|${it.fare}" } ?: "생성 실패"}; 저장된 중복 기준 수=${processedCallIdentities.size}; 최근 저장 기준=${processedCallIdentities.takeLast(5).joinToString(" || ") { "${it.customerOrigin}|${it.destination}|${it.fare}" }.ifBlank { "없음" }}; 식별 실패 항목=${if (entryIdentity == null) buildList { if (info.customerOrigin.isBlank()) add("고객출발지"); if (info.destination.isBlank()) add("목적지"); if (info.fare == null) add("금액") }.joinToString(",").ifBlank { "주소 정규화/생성 경로 확인 필요" } else "없음"}",
+                fingerprint = createFingerprint(info),
+                source = "하단 일반 콜카드",
+                actualOrigin = currentOrigin
+            )
             pendingAutoAccept = true
             pendingSince = System.currentTimeMillis()
             pendingDetailEntryAtElapsedMs = SystemClock.elapsedRealtime()
@@ -2617,6 +2632,21 @@ class CallAccessibilityService : AccessibilityService() {
                 "상세 처리 시간 초과로 닫기 완료: $closeMethod. 동일 금액도 다음 탐색에서 재확인 가능"
             },
             pendingCallFingerprint,
+            actualOrigin = pendingActualOrigin,
+            detailOrigin = pendingDetailOrigin,
+            detailDestination = pendingDetailDestination
+        )
+        val exitTraceId = ++duplicateTraceSequence
+        val exitIdentity = pendingCallInfo?.let { createProcessedCallIdentity(it, pendingDetailOrigin) }
+        appendAutomationReport(
+            stage = "DETAIL_EXIT_TRACE",
+            origin = pendingCallOrigin,
+            destination = pendingDetailDestination.ifBlank { pendingCallDestination },
+            fare = pendingCallFare,
+            decision = reason,
+            detail = "추적번호=$exitTraceId; 출처=${pendingCallSource.ifBlank { "미확인" }}; 닫기방식=$closeMethod; 동일 콜 재진입 차단용 식별값=${exitIdentity?.let { "${it.customerOrigin}|${it.destination}|${it.fare}" } ?: "생성 실패"}; 상세출발지=${pendingDetailOrigin.ifBlank { "비어 있음" }}; 상세목적지=${pendingDetailDestination.ifBlank { "비어 있음" }}; 등록된 중복 기준 수=${processedCallIdentities.size}; 거절버전 저장=${rememberRejected}",
+            fingerprint = pendingCallFingerprint,
+            source = pendingCallSource,
             actualOrigin = pendingActualOrigin,
             detailOrigin = pendingDetailOrigin,
             detailDestination = pendingDetailDestination
@@ -4083,21 +4113,59 @@ class CallAccessibilityService : AccessibilityService() {
         info: CallInfo,
         fallbackCustomerOrigin: String = ""
     ) {
-        val identity = createProcessedCallIdentity(info, fallbackCustomerOrigin) ?: return
-        if (processedCallIdentities.none { saved ->
-                saved.fare == identity.fare &&
-                    isSameCallAddress(saved.customerOrigin, identity.customerOrigin) &&
-                    isSameCallAddress(saved.destination, identity.destination)
-            }
-        ) {
+        val identity = createProcessedCallIdentity(info, fallbackCustomerOrigin)
+        val traceId = ++duplicateTraceSequence
+        val traceSource = pendingCallSource.ifBlank { "상세 판정" }
+        if (identity == null) {
+            val missing = buildList {
+                if (info.customerOrigin.isBlank() && fallbackCustomerOrigin.isBlank()) add("고객출발지")
+                if (info.destination.isBlank()) add("목적지")
+                if (info.fare == null) add("금액")
+            }.joinToString(",").ifBlank { "식별값 생성 결과 확인 필요" }
+            appendAutomationReport(
+                stage = "DUPLICATE_GUARD_REGISTER_FAILED",
+                origin = info.origin,
+                destination = info.destination,
+                fare = info.fare,
+                decision = "중복 기준 등록 실패",
+                detail = "추적번호=$traceId; 출처=$traceSource; info고객출발지=${info.customerOrigin.ifBlank { "비어 있음" }}; 상세출발지대체값=${fallbackCustomerOrigin.ifBlank { "비어 있음" }}; 목적지=${info.destination.ifBlank { "비어 있음" }}; 금액=${info.fare ?: "없음"}; 누락/확인항목=$missing; 저장된 중복 기준 수=${processedCallIdentities.size}",
+                fingerprint = createFingerprint(info),
+                source = traceSource,
+                actualOrigin = pendingActualOrigin
+            )
+            Log.w(TAG_RESULT, "콜 중복 기준 등록 실패: 추적번호=$traceId, 확인항목=$missing")
+            return
+        }
+
+        val alreadyRegistered = processedCallIdentities.any { saved ->
+            saved.fare == identity.fare &&
+                isSameCallAddress(saved.customerOrigin, identity.customerOrigin) &&
+                isSameCallAddress(saved.destination, identity.destination)
+        }
+        if (!alreadyRegistered) {
             if (processedCallIdentities.size >= 3000) processedCallIdentities.removeAt(0)
             processedCallIdentities.add(identity)
-            Log.d(
-                TAG_RESULT,
-                "콜 중복 기준 등록: 고객출발지=" + identity.customerOrigin +
-                    ", 목적지=" + identity.destination + ", 금액=" + identity.fare + "원"
-            )
         }
+        val registerStage = if (alreadyRegistered) {
+            "DUPLICATE_GUARD_ALREADY_REGISTERED"
+        } else {
+            "DUPLICATE_GUARD_REGISTERED"
+        }
+        appendAutomationReport(
+            stage = registerStage,
+            origin = info.origin,
+            destination = info.destination,
+            fare = info.fare,
+            decision = if (alreadyRegistered) "동일 중복 기준이 이미 저장되어 있음" else "중복 기준 등록 완료",
+            detail = "추적번호=$traceId; 출처=$traceSource; 등록 식별값=${identity.customerOrigin}|${identity.destination}|${identity.fare}; 저장된 중복 기준 수=${processedCallIdentities.size}; 최근 저장 기준=${processedCallIdentities.takeLast(5).joinToString(" || ") { "${it.customerOrigin}|${it.destination}|${it.fare}" }}; 상세출발지대체값=${fallbackCustomerOrigin.ifBlank { "사용 안 함" }}",
+            fingerprint = createFingerprint(info),
+            source = traceSource,
+            actualOrigin = pendingActualOrigin
+        )
+        Log.d(
+            TAG_RESULT,
+            "콜 중복 기준 ${if (alreadyRegistered) "기존 등록 확인" else "등록"}: 고객출발지=${identity.customerOrigin}, 목적지=${identity.destination}, 금액=${identity.fare}원"
+        )
     }
 
     private fun formatResult(info: CallInfo, number: Int): String {
