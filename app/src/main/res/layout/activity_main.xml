@@ -34,7 +34,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="기준 버전 1.0.2"
+                android:text="기준 버전 1.0.3"
                 android:textColor="#24558B"
                 android:textSize="11sp"
                 android:textStyle="bold"
