@@ -62,7 +62,14 @@ class CallAccessibilityService : AccessibilityService() {
         val hasWaypoint: Boolean,
         val isRecommendedFare: Boolean,
         val distance: String,
-        val decision: String
+        val decision: String,
+        val customerOrigin: String = ""
+    )
+
+    private data class ProcessedCallIdentity(
+        val customerOrigin: String,
+        val destination: String,
+        val fare: Int
     )
 
     private data class LongDistanceRule(
@@ -166,6 +173,8 @@ class CallAccessibilityService : AccessibilityService() {
     private val lowerCardTimingFingerprints = mutableSetOf<String>()
     // 매크로를 켠 뒤 화면에 이미 떠 있던 콜도 세션별로 한 번씩 판정 보고서에 남긴다.
     private val automationSessionDecisionKeys = mutableSetOf<String>()
+    // 고객 출발지+목적지+금액이 같은 콜은 한 자동화 세션에서 상세 진입을 한 번만 허용한다.
+    private val processedCallIdentities = mutableListOf<ProcessedCallIdentity>()
     // 콜이 접근성 트리에서 처음 인식된 시각을 보관한다.
     private val callFirstDetectedAt = mutableMapOf<String, Long>()
     private val callDecisionCompletedAt = mutableMapOf<String, Long>()
@@ -1004,6 +1013,7 @@ class CallAccessibilityService : AccessibilityService() {
 
             automationEnabled = true
             automationSessionDecisionKeys.clear()
+            processedCallIdentities.clear()
             rejectedDetailVersions.clear()
             refreshCount = 0
             pendingAutoAccept = false
@@ -1315,6 +1325,7 @@ class CallAccessibilityService : AccessibilityService() {
                 if (finalInfo == null || !finalInfo.decision.startsWith("수락 후보")) {
                     // 거절 버전은 목록의 오래된 값이 아니라 상세 화면에서 다시 읽은 값으로 저장한다.
                     if (finalInfo != null) {
+                        rememberProcessedCall(finalInfo, pendingDetailOrigin)
                         pendingCallInfo = finalInfo
                         pendingCallFare = finalInfo.fare
                         pendingCallOrigin = finalInfo.origin
@@ -1353,6 +1364,7 @@ class CallAccessibilityService : AccessibilityService() {
                     return
                 }
 
+                rememberProcessedCall(finalInfo, pendingDetailOrigin)
                 pendingDetailFinalDecisionPassed = true
                 appendAutomationReport(
                     "DETAIL_SECOND_STAGE_ACCEPT_CANDIDATE",
@@ -1446,6 +1458,13 @@ class CallAccessibilityService : AccessibilityService() {
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
             val info = analyzeLowerCallCard(card) ?: return@forEach
             val fingerprint = createFingerprint(info)
+            if (isProcessedCallDuplicate(info)) {
+                Log.d(
+                    TAG_RESULT,
+                    "동일 콜 중복 진입 차단: 고객출발지=${info.customerOrigin}, 목적지=${info.destination}, 금액=${info.fare}원"
+                )
+                return@forEach
+            }
 
             // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
             // 현재 자동화 세션에서 한 번씩 별도 기록한다. 반복 접근성 이벤트는 세션 키로 억제한다.
@@ -1483,7 +1502,7 @@ class CallAccessibilityService : AccessibilityService() {
             val fare = info.fare ?: return@forEach
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
             rememberCallDecisionCompleted(fingerprint)
-            if (candidates.none { it.fingerprint == fingerprint }) {
+            if (candidates.none { areSameCallIdentity(it.info, info) }) {
                 candidates.add(
                     AutomationCandidate(card, info, fare, fingerprint)
                 )
@@ -1819,6 +1838,13 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         if (info.decision.startsWith("수락 후보")) {
+            if (isProcessedCallDuplicate(info)) {
+                Log.d(
+                    TAG_RESULT,
+                    "상단 팝업 동일 콜 중복 진입 차단: 고객출발지=${info.customerOrigin}, 목적지=${info.destination}, 금액=${info.fare}원"
+                )
+                return true
+            }
             if (fingerprint == lastPopupActionFingerprint) return true
                 val clickTarget = "조건 충족 팝업 본체"
                 Log.w(TAG_ACTION, "상단 팝업 선택 클릭 시도: 대상=$clickTarget, bounds=$bounds")
@@ -3501,7 +3527,9 @@ class CallAccessibilityService : AccessibilityService() {
                 }
             )
         }
-        val customerOrigin = customerOriginItem?.let { normalizedItemText(it) }.orEmpty()
+        val customerOrigin = customerOriginItem?.let { normalizedItemText(it) }
+            ?.takeIf { it.isNotBlank() }
+            ?: baseInfo?.customerOrigin.orEmpty()
 
         // 150ms 자동화 반복 중 로그가 쌓이지 않도록 화면 원문이 바뀐 경우에만 기록한다.
         if (entryOnly &&
@@ -3902,7 +3930,8 @@ class CallAccessibilityService : AccessibilityService() {
             hasWaypoint = hasWaypoint,
             isRecommendedFare = isRecommendedFare,
             distance = distance,
-            decision = decision
+            decision = decision,
+            customerOrigin = customerOrigin
         )
     }
 
@@ -3974,6 +4003,57 @@ class CallAccessibilityService : AccessibilityService() {
             info.hasWaypoint.toString(),
             info.isRecommendedFare.toString()
         ).joinToString("|")
+    }
+
+    private fun createProcessedCallIdentity(
+        info: CallInfo,
+        fallbackCustomerOrigin: String = ""
+    ): ProcessedCallIdentity? {
+        val customerOrigin = info.customerOrigin.ifBlank { fallbackCustomerOrigin }
+            .replace('\u00A0', ' ')
+            .trim()
+        val destination = info.destination.replace('\u00A0', ' ').trim()
+        val fare = info.fare ?: return null
+        if (customerOrigin.isBlank() || destination.isBlank()) return null
+        return ProcessedCallIdentity(customerOrigin, destination, fare)
+    }
+
+    private fun areSameCallIdentity(first: CallInfo, second: CallInfo): Boolean {
+        val firstIdentity = createProcessedCallIdentity(first) ?: return false
+        val secondIdentity = createProcessedCallIdentity(second) ?: return false
+        return firstIdentity.fare == secondIdentity.fare &&
+            isSameCallAddress(firstIdentity.customerOrigin, secondIdentity.customerOrigin) &&
+            isSameCallAddress(firstIdentity.destination, secondIdentity.destination)
+    }
+
+    private fun isProcessedCallDuplicate(info: CallInfo): Boolean {
+        val identity = createProcessedCallIdentity(info) ?: return false
+        return processedCallIdentities.any { saved ->
+            saved.fare == identity.fare &&
+                isSameCallAddress(saved.customerOrigin, identity.customerOrigin) &&
+                isSameCallAddress(saved.destination, identity.destination)
+        }
+    }
+
+    private fun rememberProcessedCall(
+        info: CallInfo,
+        fallbackCustomerOrigin: String = ""
+    ) {
+        val identity = createProcessedCallIdentity(info, fallbackCustomerOrigin) ?: return
+        if (processedCallIdentities.none { saved ->
+                saved.fare == identity.fare &&
+                    isSameCallAddress(saved.customerOrigin, identity.customerOrigin) &&
+                    isSameCallAddress(saved.destination, identity.destination)
+            }
+        ) {
+            if (processedCallIdentities.size >= 3000) processedCallIdentities.removeAt(0)
+            processedCallIdentities.add(identity)
+            Log.d(
+                TAG_RESULT,
+                "콜 중복 기준 등록: 고객출발지=" + identity.customerOrigin +
+                    ", 목적지=" + identity.destination + ", 금액=" + identity.fare + "원"
+            )
+        }
     }
 
     private fun formatResult(info: CallInfo, number: Int): String {
