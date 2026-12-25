@@ -49,12 +49,12 @@ main{max-width:1240px;margin:0 auto;padding:30px 22px 70px}
   <div class="stat"><div class="stat-label">수락 후보</div><div class="stat-row"><span class="num" id="accepted">0</span><span class="stat-unit">건</span></div></div>
   <div class="stat"><div class="stat-label">제외</div><div class="stat-row"><span class="num" id="rejected">0</span><span class="stat-unit">건</span></div></div>
  </div>
- <div class="toolbar"><div class="toolbar-title">최근 판정 기록</div><div class="toolbar-tools"><input id="search" class="search" placeholder="출발지·목적지 검색"><select id="filter" class="filter"><option value="all">전체 판정</option><option value="good">수락 후보</option><option value="bad">제외</option></select><button id="refresh" class="btn btn-primary">↻ 새로고침</button></div></div>
+ <div class="toolbar"><div class="toolbar-title">최근 판정 기록</div><div class="toolbar-tools"><input id="search" class="search" placeholder="출발지·목적지 검색"><select id="filter" class="filter"><option value="all">전체 판정</option><option value="good">수락 후보</option><option value="bad">제외</option></select><button id="clearDisplay" class="btn btn-soft">화면 비우기</button><button id="refresh" class="btn btn-primary">↻ 새로고침</button></div></div>
  <div id="reports" class="reports"></div>
 </section>
 </main>
 <script>
-const SUPABASE_URL='https://ntpcxiilwsxwbfcnrmcd.supabase.co';const $=id=>document.getElementById(id);let db=null;let allReports=[];let loading=false;
+const SUPABASE_URL='https://ntpcxiilwsxwbfcnrmcd.supabase.co';const $=id=>document.getElementById(id);let db=null;let allReports=[];let loading=false;let displayClearedAt=Number(localStorage.getItem('daeriPcReportClearTime')||0);
 function init(){
  const k=localStorage.getItem('sbkey');$('setup').classList.toggle('hidden',!!k);$('login').classList.toggle('hidden',!k);$('dashboard').classList.add('hidden');
  if(!k){$('setupMessage').textContent='';return;}
@@ -70,7 +70,7 @@ function show(s){$('login').classList.toggle('hidden',!!s);$('dashboard').classL
 $('savekey').onclick=()=>{const k=$('key').value.trim();if(!k.startsWith('sb_publishable_')){alert('Publishable key를 확인해 주세요.');return;}localStorage.setItem('sbkey',k);init();};
 $('signin').onclick=async()=>{const {data,error}=await db.auth.signInWithPassword({email:$('email').value,password:$('password').value});$('message').textContent=error?error.message:'';if(data.session)show(data.session);};
 $('signup').onclick=async()=>{const email=$('email').value.trim(),password=$('password').value;if(!email||!password){$('message').textContent='이메일과 비밀번호를 입력해 주세요.';return;}if(password.length<6){$('message').textContent='비밀번호는 6자 이상 입력해 주세요.';return;}const {data,error}=await db.auth.signUp({email,password});if(error){$('message').textContent='계정 생성 실패: '+error.message;return;}if(data.session){$('message').textContent='계정 생성 및 로그인 완료';show(data.session);}else{$('message').textContent='계정 생성 요청이 완료됐습니다. 이메일 인증이 필요한 설정이면 받은 편지함에서 인증을 완료한 뒤 로그인해 주세요.';}};
-$('logout').onclick=async()=>{await db.auth.signOut();show(null)};$('refresh').onclick=load;$('search').addEventListener('input',renderReports);$('filter').addEventListener('change',renderReports);
+$('logout').onclick=async()=>{await db.auth.signOut();show(null)};$('refresh').onclick=load;$('search').addEventListener('input',renderReports);$('filter').addEventListener('change',renderReports);$('clearDisplay').onclick=()=>{if(!confirm('PC 화면에 표시된 기존 보고서를 비울까요?\nSupabase에 저장된 데이터와 모바일 기록은 삭제되지 않습니다.'))return;displayClearedAt=Date.now();localStorage.setItem('daeriPcReportClearTime',String(displayClearedAt));$('total').textContent='0';$('accepted').textContent='0';$('rejected').textContent='0';renderReports();$('updated').textContent='PC 화면의 기존 보고서를 비웠습니다.';};
 function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function isAccepted(x){return String(x.secondStageDecision||x.decision||'').includes('수락 후보');}
 function formatMobileReportTime(v){const d=new Date(Number(v));if(Number.isNaN(d.getTime()))return '시간 확인 불가';const pad=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());}
@@ -179,9 +179,11 @@ function renderDetail(detail,item){
  if(value('실제거리'))lines.push(['실제 이동거리',value('실제거리')]);
  return '<div class="detail-list">'+lines.map(([key,val])=>'<div class="detail-row"><div class="detail-key">'+esc(key)+'</div><div class="detail-value">: '+esc(val||'-')+'</div></div>').join('')+'</div>';
 }
+function getDisplayReports(){return allReports.filter(x=>Number(x.event_time||0)>displayClearedAt);}
 function renderReports(){
  const q=$('search').value.trim().toLowerCase(),f=$('filter').value;
- const visible=prepareVisibleReports(allReports).map(x=>enrichPcReport(x,allReports));
+ const displayReports=getDisplayReports();
+ const visible=prepareVisibleReports(displayReports).map(x=>enrichPcReport(x,displayReports));
  const rows=visible.filter(x=>{const ok=isAccepted(x);const text=[x.actual_origin,x.detail_origin,x.origin,x.detail_destination,x.destination,x.source,x.detail,x.decision].join(' ').toLowerCase();return(!q||text.includes(q))&&(f==='all'||(f==='good'&&ok)||(f==='bad'&&!ok));});
  $('reports').innerHTML=rows.map(x=>{
   const firstDecision=String(x.decision||'판정 내용 없음');
@@ -197,7 +199,7 @@ function renderReports(){
 }
 async function load(){
  if(loading||!db)return;loading=true;$('refresh').disabled=true;$('refresh').textContent='불러오는 중…';
- try{const {data,error}=await db.from('automation_reports').select('*').order('event_time',{ascending:false}).limit(3000);if(error)throw error;allReports=data||[];const visible=prepareVisibleReports(allReports);$('total').textContent=visible.length;$('accepted').textContent=visible.filter(isAccepted).length;$('rejected').textContent=visible.filter(x=>String(x.secondStageDecision||x.decision||'').includes('제외')).length;renderReports();$('updated').textContent='마지막 업데이트 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
+ try{const {data,error}=await db.from('automation_reports').select('*').order('event_time',{ascending:false}).limit(3000);if(error)throw error;allReports=data||[];const visible=prepareVisibleReports(getDisplayReports());$('total').textContent=visible.length;$('accepted').textContent=visible.filter(isAccepted).length;$('rejected').textContent=visible.filter(x=>String(x.secondStageDecision||x.decision||'').includes('제외')).length;renderReports();$('updated').textContent='마지막 업데이트 · '+new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});}
  catch(e){$('reports').innerHTML='<div class="empty"><strong>보고서를 불러오지 못했습니다.</strong>'+esc(e.message||e)+'</div>';}
  finally{loading=false;$('refresh').disabled=false;$('refresh').textContent='↻ 새로고침';}
 }
