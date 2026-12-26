@@ -3842,7 +3842,8 @@ class CallAccessibilityService : AccessibilityService() {
                     detail = "1차 진입 단계에서 제외됨; 제휴=${isAffiliate}; 블랙리스트=${matchedBlacklistWord ?: "없음"}; 거리=${distance}; 발견유형=${source}",
                     fingerprint = createFingerprint(entryInfo),
                     source = source,
-                    actualOrigin = currentOrigin
+                    actualOrigin = currentOrigin,
+                    detailOrigin = customerOrigin
                 )
             }
 
