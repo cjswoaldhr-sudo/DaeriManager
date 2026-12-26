@@ -835,6 +835,9 @@ class CallAccessibilityService : AccessibilityService() {
             wm.addView(button, params)
             shortTimeHoneyOverlay = button
             shortTimeHoneyOverlayParams = params
+            button.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updateRefreshOverlayPosition()
+            }
             updateShortTimeHoneyOverlay()
             updateRefreshOverlayPosition()
         } catch (e: Exception) {
@@ -4187,9 +4190,8 @@ class CallAccessibilityService : AccessibilityService() {
         val honeyMinutes = honeyPreferences.getInt(PREF_SHORT_TIME_MINUTES, 5)
         val honeyFare = honeyPreferences.getInt(PREF_SHORT_TIME_FARE, 12000)
         val effectiveDurationMinutes = durationMinutes ?: baseInfo?.durationMinutes
-        val isShortTimeHoney = baseInfo?.isShortTimeHoney == true ||
-            (honeyEnabled && effectiveDurationMinutes != null &&
-                effectiveDurationMinutes <= honeyMinutes && fare != null && fare > honeyFare)
+        val isShortTimeHoney = honeyEnabled && effectiveDurationMinutes != null &&
+            effectiveDurationMinutes <= honeyMinutes && fare != null && fare > honeyFare
 
         val decision = when {
             actualDistanceKm == null ->
