@@ -1663,7 +1663,9 @@ class CallAccessibilityService : AccessibilityService() {
                     destination = info.destination,
                     fare = info.fare,
                     decision = info.decision,
-                    detail = "매크로 실행 중 콜 분석. 거리=" + info.distance + ", 제휴=" + info.isAffiliate +
+                    detail = "매크로 실행 중 콜 분석. 운행시간=" +
+                        (info.durationMinutes?.let { "${it}분" } ?: "인식 실패") +
+                        ", 거리=" + info.distance + ", 제휴=" + info.isAffiliate +
                         ", 경유=" + info.hasWaypoint + ", 추천가=" + info.isRecommendedFare +
                         "; 판정=" + info.decision + "; 발견유형=하단 일반 콜카드",
                     fingerprint = fingerprint,
@@ -2187,7 +2189,8 @@ class CallAccessibilityService : AccessibilityService() {
         appendAutomationReport(
             "POPUP_MARKER_DECISION", origin = currentOrigin, fare = fare,
             decision = info.decision,
-            detail = "운행 표식 감지; 제휴=${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
+            detail = "운행 표식 감지; 운행시간=${durationMinutes?.let { "${it}분" } ?: "인식 실패"}; " +
+                "제휴=${if (isAffiliate) "있음" else "없음"}; 본문 상세 진입 여부 즉시 결정. 원본 텍스트=[$rawText]",
             fingerprint = fingerprint
         )
         if (info.decision.startsWith("제외")) {
