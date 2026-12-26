@@ -621,6 +621,12 @@ class CallAccessibilityService : AccessibilityService() {
             setTextColor(Color.WHITE)
             setPadding(20, 13, 20, 13)
             gravity = Gravity.CENTER
+            // 두 상태 문구 중 더 넓은 쪽을 기준으로 버튼 너비를 고정한다.
+            val labelPaint = android.text.TextPaint(paint)
+            minWidth = maxOf(
+                labelPaint.measureText("■  자동화 정지"),
+                labelPaint.measureText("▶  다시 시작")
+            ).toInt() + paddingLeft + paddingRight + 2
             isClickable = true
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             elevation = 10f
@@ -859,7 +865,7 @@ class CallAccessibilityService : AccessibilityService() {
             button.text = if (enabled) "O" else "X"
             button.background = GradientDrawable().apply {
                 setColor(if (enabled) Color.rgb(35, 145, 90) else Color.rgb(95, 95, 100))
-                cornerRadius = 40f
+                cornerRadius = 14f * resources.displayMetrics.density
                 setStroke(2, if (enabled) Color.rgb(120, 225, 175) else Color.rgb(175, 175, 180))
             }
         }
@@ -950,14 +956,18 @@ class CallAccessibilityService : AccessibilityService() {
         }
         // 두 버튼 묶음의 왼쪽 끝을 '다시 시작' 버튼의 왼쪽 끝에 맞춘다.
         // Gravity.END 기준이므로 refreshParams.x를 보정해 빈 공간 없이 정렬한다.
-        val newX = (stopParams.x + stopButton.width - refreshWidth).coerceAtLeast(0)
+        // 새로고침과 O/X를 합친 전체 너비를 위쪽 버튼 너비와 동일하게 맞춘다.
+        val lowerLineWidth = (stopButton.width - honeyWidth - gapBetweenButtons).coerceAtLeast(refreshWidth)
+        val newX = (stopParams.x + honeyWidth + gapBetweenButtons).coerceAtLeast(0)
         val newY = stopParams.y + stopHeight + gap
+        val sizeChanged = refreshParams.width != lowerLineWidth
         val positionChanged = refreshParams.x != newX || refreshParams.y != newY
+        refreshParams.width = lowerLineWidth
         refreshParams.x = newX
         refreshParams.y = newY
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            if (positionChanged) wm.updateViewLayout(refreshButton, refreshParams)
+            if (positionChanged || sizeChanged) wm.updateViewLayout(refreshButton, refreshParams)
             if (honeyButton != null && honeyParams != null) {
                 // Gravity.END에서 더 작은 x가 화면 오른쪽이므로 O/X를 새로고침 오른쪽에 둔다.
                 val honeyX = (refreshParams.x - honeyWidth - gapBetweenButtons).coerceAtLeast(0)
