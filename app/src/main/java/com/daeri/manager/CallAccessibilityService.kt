@@ -36,6 +36,9 @@ class CallAccessibilityService : AccessibilityService() {
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
         private const val PREF_AUTO_REFRESH_ENABLED = "autoRefreshEnabled"
+        private const val PREF_SHORT_TIME_ENABLED = "shortTimeHoneyEnabled"
+        private const val PREF_SHORT_TIME_MINUTES = "shortTimeHoneyMinutes"
+        private const val PREF_SHORT_TIME_FARE = "shortTimeHoneyFare"
         private const val DEFAULT_ORIGIN_DISTANCE = 3.0
 
 
@@ -63,7 +66,9 @@ class CallAccessibilityService : AccessibilityService() {
         val isRecommendedFare: Boolean,
         val distance: String,
         val decision: String,
-        val customerOrigin: String = ""
+        val customerOrigin: String = "",
+        val durationMinutes: Int? = null,
+        val isShortTimeHoney: Boolean = false
     )
 
     private data class ProcessedCallIdentity(
@@ -148,6 +153,8 @@ class CallAccessibilityService : AccessibilityService() {
     private var stopOverlayParams: WindowManager.LayoutParams? = null
     private var refreshOverlay: TextView? = null
     private var refreshOverlayParams: WindowManager.LayoutParams? = null
+    private var shortTimeHoneyOverlay: TextView? = null
+    private var shortTimeHoneyOverlayParams: WindowManager.LayoutParams? = null
     private var exitTargetOverlay: TextView? = null
     private var exitTargetParams: WindowManager.LayoutParams? = null
 
@@ -787,9 +794,72 @@ class CallAccessibilityService : AccessibilityService() {
             }
             updateRefreshOverlay()
             updateRefreshOverlayPosition()
+            createShortTimeHoneyOverlay(savedX, savedY)
             Log.d(TAG_ACTION, "자동 새로고침 플로팅 버튼 표시")
         } catch (e: Exception) {
             Log.e(TAG_ACTION, "자동 새로고침 플로팅 버튼 표시 실패", e)
+        }
+    }
+
+    private fun isShortTimeHoneyEnabled(): Boolean =
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .getBoolean(PREF_SHORT_TIME_ENABLED, false)
+
+    private fun createShortTimeHoneyOverlay(savedX: Int, savedY: Int) {
+        if (shortTimeHoneyOverlay != null || permanentlyClosed) return
+        val button = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            isClickable = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            elevation = 10f
+            minWidth = (34 * resources.displayMetrics.density).toInt()
+            minHeight = (34 * resources.displayMetrics.density).toInt()
+            setOnClickListener { toggleShortTimeHoney() }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = savedX
+            y = savedY
+        }
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            wm.addView(button, params)
+            shortTimeHoneyOverlay = button
+            shortTimeHoneyOverlayParams = params
+            updateShortTimeHoneyOverlay()
+            updateRefreshOverlayPosition()
+        } catch (e: Exception) {
+            Log.e(TAG_ACTION, "단시간 꿀카드 플로팅 버튼 표시 실패", e)
+        }
+    }
+
+    private fun toggleShortTimeHoney() {
+        val next = !isShortTimeHoneyEnabled()
+        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            .edit().putBoolean(PREF_SHORT_TIME_ENABLED, next).apply()
+        updateShortTimeHoneyOverlay()
+        Log.w(TAG_ACTION, "단시간 꿀카드 " + if (next) "ON" else "OFF")
+    }
+
+    private fun updateShortTimeHoneyOverlay() {
+        shortTimeHoneyOverlay?.post {
+            val button = shortTimeHoneyOverlay ?: return@post
+            val enabled = isShortTimeHoneyEnabled()
+            button.text = if (enabled) "O" else "X"
+            button.background = GradientDrawable().apply {
+                setColor(if (enabled) Color.rgb(35, 145, 90) else Color.rgb(95, 95, 100))
+                cornerRadius = 40f
+                setStroke(2, if (enabled) Color.rgb(120, 225, 175) else Color.rgb(175, 175, 180))
+            }
         }
     }
 
@@ -858,6 +928,14 @@ class CallAccessibilityService : AccessibilityService() {
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
             wm.updateViewLayout(refreshButton, refreshParams)
+            val honeyButton = shortTimeHoneyOverlay
+            val honeyParams = shortTimeHoneyOverlayParams
+            if (honeyButton != null && honeyParams != null) {
+                honeyParams.x = refreshParams.x + refreshButton.width +
+                    (6 * resources.displayMetrics.density).toInt()
+                honeyParams.y = refreshParams.y
+                wm.updateViewLayout(honeyButton, honeyParams)
+            }
         } catch (e: Exception) {
             Log.e(TAG_ACTION, "새로고침 버튼 위치 동기화 실패", e)
         }
@@ -1066,6 +1144,16 @@ class CallAccessibilityService : AccessibilityService() {
         }
         refreshOverlay = null
         refreshOverlayParams = null
+
+        shortTimeHoneyOverlay?.let { button ->
+            try {
+                wm.removeViewImmediate(button)
+            } catch (e: Exception) {
+                Log.e(TAG_ACTION, "단시간 꿀카드 플로팅 버튼 제거 실패", e)
+            }
+        }
+        shortTimeHoneyOverlay = null
+        shortTimeHoneyOverlayParams = null
 
         stopOverlay?.let { button ->
             try {
@@ -1611,10 +1699,11 @@ class CallAccessibilityService : AccessibilityService() {
 
         val waypointPriorityEnabled = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
             .getBoolean(PREF_WAYPOINT_PRIORITY, true)
+        val honeyCandidate = candidates.firstOrNull { it.info.isShortTimeHoney }
         val hasWaypointCandidate = waypointPriorityEnabled &&
             candidates.any { it.info.hasWaypoint && !it.info.isAffiliate }
 
-        val selected = if (hasWaypointCandidate) {
+        val selected = honeyCandidate ?: if (hasWaypointCandidate) {
             candidates.first { it.info.hasWaypoint && !it.info.isAffiliate }
         } else {
             candidates.first()
@@ -1626,7 +1715,11 @@ class CallAccessibilityService : AccessibilityService() {
         appendAutomationReport(
             "CANDIDATE_SELECTED", info.origin, info.destination, fare,
             info.decision,
-            "즉시처리 모드에서 최종 선택. 선택출처=하단 목록, 후보수=${candidates.size}",
+            if (selected.info.isShortTimeHoney) {
+                "탐색 중 단시간 꿀카드 발견 즉시 선택. 운행시간=${selected.info.durationMinutes}분"
+            } else {
+                "즉시처리 모드에서 최종 선택. 선택출처=하단 목록, 후보수=${candidates.size}"
+            },
             selected.fingerprint
         )
         candidates.filter { it.fingerprint != selected.fingerprint }.forEach { candidate ->
@@ -2066,6 +2159,11 @@ class CallAccessibilityService : AccessibilityService() {
             Regex("""(\d+(?:\.\d+)?\s?km)""", RegexOption.IGNORE_CASE)
                 .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
         }.orEmpty()
+        val durationMinutes = items.firstNotNullOfOrNull { item ->
+            Regex("""(?:약\s*)?(\d+)\s*분\s*운행""")
+                .find(item.text.replace('\u00A0', ' '))
+                ?.groupValues?.get(1)?.toIntOrNull()
+        }
         val info = CallInfo(
             origin = currentOrigin, destination = markerDestination, fare = fare,
             isAffiliate = isAffiliate,
@@ -2074,7 +2172,8 @@ class CallAccessibilityService : AccessibilityService() {
             distance = distance,
             decision = if (isAffiliate && decisionSettings.excludeAffiliate)
                 "제외: 제휴 콜 (상단 팝업 1차 차단)"
-            else "수락 후보: 상단 팝업 상세 확인"
+            else "수락 후보: 상단 팝업 상세 확인",
+            durationMinutes = durationMinutes
         )
         val fingerprint = createFingerprint(info)
         captureTopPopupDiagnostics(
@@ -3576,6 +3675,11 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         val allText = items.joinToString(" ") { it.text }
+        val durationMinutes = items.firstNotNullOfOrNull { item ->
+            Regex("""(?:약\s*)?(\d+)\s*분\s*운행""")
+                .find(item.text.replace('\u00A0', ' '))
+                ?.groupValues?.get(1)?.toIntOrNull()
+        }
 
         // '콜밭도착'은 카드의 유형 표시이므로 콜 자체를 1차 분석에서 제외하지 않는다.
 
@@ -3820,11 +3924,22 @@ class CallAccessibilityService : AccessibilityService() {
         // 그 외 일반 콜은 목적지 그룹/금액/거리와 관계없이 모두 상세페이지로 진입시킨다.
         // 상세주소를 확보한 뒤 2차에서 그룹·최소금액·거리 등 전체 조건을 최종 판정한다.
         if (entryOnly) {
+            val honeyPreferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+            val honeyEnabled = honeyPreferences.getBoolean(PREF_SHORT_TIME_ENABLED, false)
+            val honeyMinutes = honeyPreferences.getInt(PREF_SHORT_TIME_MINUTES, 5)
+            val honeyFare = honeyPreferences.getInt(PREF_SHORT_TIME_FARE, 12000)
+            val isShortTimeHoney = honeyEnabled && durationMinutes != null &&
+                durationMinutes <= honeyMinutes && fare != null && fare > honeyFare &&
+                actualDistanceKm != null && !isDistanceExceeded &&
+                matchedBlacklistWord == null && !(isAffiliate && excludeAffiliate)
+
             val entryDecision = when {
                 matchedBlacklistWord != null ->
                     "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
                 isAffiliate && excludeAffiliate ->
                     "제외: 제휴 콜 (1차 상세 진입 차단)"
+                isShortTimeHoney ->
+                    "수락 후보: 단시간 꿀카드 조건 충족 (${durationMinutes}분 / ${fare}원)"
                 else ->
                     "수락 후보: 일반 콜 상세 확인"
             }
@@ -3843,7 +3958,9 @@ class CallAccessibilityService : AccessibilityService() {
                 isRecommendedFare = isRecommendedFare,
                 distance = distance,
                 decision = entryDecision,
-                customerOrigin = customerOrigin
+                customerOrigin = customerOrigin,
+                durationMinutes = durationMinutes,
+                isShortTimeHoney = isShortTimeHoney
             )
 
             if (entryDecision.startsWith("제외")) {
@@ -4059,6 +4176,14 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         // 이 지점은 entryOnly가 아닌 상세 2차 최종 판정 전용이다.
+        val honeyPreferences = getSharedPreferences("DaeriSettings", MODE_PRIVATE)
+        val honeyEnabled = honeyPreferences.getBoolean(PREF_SHORT_TIME_ENABLED, false)
+        val honeyMinutes = honeyPreferences.getInt(PREF_SHORT_TIME_MINUTES, 5)
+        val honeyFare = honeyPreferences.getInt(PREF_SHORT_TIME_FARE, 12000)
+        val isShortTimeHoney = baseInfo?.isShortTimeHoney == true ||
+            (honeyEnabled && durationMinutes != null && durationMinutes <= honeyMinutes &&
+                fare != null && fare > honeyFare)
+
         val decision = when {
             actualDistanceKm == null ->
                 "제외: 콜 거리 확인 실패"
@@ -4072,6 +4197,9 @@ class CallAccessibilityService : AccessibilityService() {
 
             isAffiliate && excludeAffiliate ->
                 "제외: 제휴 콜"
+
+            isShortTimeHoney ->
+                "수락 후보: 단시간 꿀카드 조건 충족 (${durationMinutes ?: baseInfo?.durationMinutes}분 / ${fare}원)"
 
             hasWaypoint && fare == null ->
                 "제외: 경유 콜 금액 확인 실패"
@@ -4151,7 +4279,9 @@ class CallAccessibilityService : AccessibilityService() {
             isRecommendedFare = isRecommendedFare,
             distance = distance,
             decision = decision,
-            customerOrigin = customerOrigin
+            customerOrigin = customerOrigin,
+            durationMinutes = durationMinutes ?: baseInfo?.durationMinutes,
+            isShortTimeHoney = isShortTimeHoney
         )
     }
 
