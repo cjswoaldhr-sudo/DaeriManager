@@ -899,6 +899,8 @@ class MainActivity : AppCompatActivity() {
 
         val startButton = findViewById<Button>(R.id.startButton)
         val statusText = findViewById<TextView>(R.id.statusText)
+        findViewById<TextView>(R.id.appVersionText).text =
+            "현재 앱 버전 ${BuildConfig.VERSION_NAME}"
         val excludeAffiliate = findViewById<CheckBox>(R.id.excludeAffiliate)
         val addGroupButton = findViewById<Button>(R.id.addGroupButton)
         val helpButton = findViewById<Button>(R.id.helpButton)
