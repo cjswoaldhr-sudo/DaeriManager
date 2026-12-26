@@ -2923,7 +2923,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     // 일반 콜 목록에도 '출발지/도착지' 헤더가 있으므로
     // 그 문구만으로 상세화면이라고 판단하지 않는다.
-    // 실제 상세화면에서 사용하는 수락 버튼의 독립된 텍스트가 있어야 한다.
+    // 일반 수락/수락하기/예약 수락 버튼을 상세화면 식별 대상으로 인정한다.
     private fun isDetailScreen(root: AccessibilityNodeInfo): Boolean {
         fun hasAcceptButton(node: AccessibilityNodeInfo): Boolean {
             val text = node.text?.toString().orEmpty()
@@ -2934,8 +2934,8 @@ class CallAccessibilityService : AccessibilityService() {
                 .filterNot { it.isWhitespace() }
 
             if (
-                (text == "수락" || text == "수락하기" ||
-                    description == "수락" || description == "수락하기") &&
+                (text == "수락" || text == "수락하기" || text == "예약수락" ||
+                    description == "수락" || description == "수락하기" || description == "예약수락") &&
                 node.isEnabled && node.isVisibleToUser
             ) {
                 return true
