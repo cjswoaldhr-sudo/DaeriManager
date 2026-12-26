@@ -3686,8 +3686,8 @@ class CallAccessibilityService : AccessibilityService() {
 
         val allText = items.joinToString(" ") { it.text }
         val durationMinutes = items.firstNotNullOfOrNull { item ->
-            Regex("""(?:약\s*)?(\d+)\s*분\s*운행""")
-                .find(item.text.replace('\u00A0', ' '))
+            Regex("""(?:약\s*)?(\d+)\s*분(?:\s*운행)?(?=\s|$)""")
+                .find(item.text.replace('\u00A0', ' ').trim())
                 ?.groupValues?.get(1)?.toIntOrNull()
         }
 
