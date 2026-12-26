@@ -808,14 +808,13 @@ class CallAccessibilityService : AccessibilityService() {
     private fun createShortTimeHoneyOverlay(savedX: Int, savedY: Int) {
         if (shortTimeHoneyOverlay != null || permanentlyClosed) return
         val button = TextView(this).apply {
-            textSize = 12f
+            textSize = 11f
             setTextColor(Color.WHITE)
+            setPadding(14, 8, 14, 8)
             gravity = Gravity.CENTER
             isClickable = true
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             elevation = 10f
-            minWidth = (34 * resources.displayMetrics.density).toInt()
-            minHeight = (34 * resources.displayMetrics.density).toInt()
             setOnClickListener { toggleShortTimeHoney() }
         }
         val params = WindowManager.LayoutParams(
@@ -885,14 +884,14 @@ class CallAccessibilityService : AccessibilityService() {
         refreshOverlay?.post {
             val button = refreshOverlay ?: return@post
             if (isAutoRefreshEnabled()) {
-                button.text = "↻  새로고침 ON"
+                button.text = "새로고침"
                 button.background = GradientDrawable().apply {
                     setColor(Color.rgb(35, 115, 85))
                     cornerRadius = 40f
                     setStroke(2, Color.rgb(115, 210, 170))
                 }
             } else {
-                button.text = "↻  새로고침 OFF"
+                button.text = "새로고침"
                 button.background = GradientDrawable().apply {
                     setColor(Color.rgb(95, 95, 100))
                     cornerRadius = 40f
