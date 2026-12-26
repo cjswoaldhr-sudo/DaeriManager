@@ -921,20 +921,23 @@ class CallAccessibilityService : AccessibilityService() {
         val gap = (8 * resources.displayMetrics.density).toInt()
         val newX = stopParams.x
         val newY = stopParams.y + stopHeight + gap
-        if (refreshParams.x == newX && refreshParams.y == newY) return
-
+        val positionChanged = refreshParams.x != newX || refreshParams.y != newY
         refreshParams.x = newX
         refreshParams.y = newY
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            wm.updateViewLayout(refreshButton, refreshParams)
+            if (positionChanged) wm.updateViewLayout(refreshButton, refreshParams)
             val honeyButton = shortTimeHoneyOverlay
             val honeyParams = shortTimeHoneyOverlayParams
             if (honeyButton != null && honeyParams != null) {
-                honeyParams.x = refreshParams.x + refreshButton.width +
+                val honeyX = refreshParams.x + refreshButton.width +
                     (6 * resources.displayMetrics.density).toInt()
-                honeyParams.y = refreshParams.y
-                wm.updateViewLayout(honeyButton, honeyParams)
+                val honeyY = refreshParams.y
+                if (honeyParams.x != honeyX || honeyParams.y != honeyY) {
+                    honeyParams.x = honeyX
+                    honeyParams.y = honeyY
+                    wm.updateViewLayout(honeyButton, honeyParams)
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG_ACTION, "새로고침 버튼 위치 동기화 실패", e)
@@ -4180,9 +4183,10 @@ class CallAccessibilityService : AccessibilityService() {
         val honeyEnabled = honeyPreferences.getBoolean(PREF_SHORT_TIME_ENABLED, false)
         val honeyMinutes = honeyPreferences.getInt(PREF_SHORT_TIME_MINUTES, 5)
         val honeyFare = honeyPreferences.getInt(PREF_SHORT_TIME_FARE, 12000)
+        val effectiveDurationMinutes = durationMinutes ?: baseInfo?.durationMinutes
         val isShortTimeHoney = baseInfo?.isShortTimeHoney == true ||
-            (honeyEnabled && durationMinutes != null && durationMinutes <= honeyMinutes &&
-                fare != null && fare > honeyFare)
+            (honeyEnabled && effectiveDurationMinutes != null &&
+                effectiveDurationMinutes <= honeyMinutes && fare != null && fare > honeyFare)
 
         val decision = when {
             actualDistanceKm == null ->
