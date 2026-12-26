@@ -921,7 +921,36 @@ class CallAccessibilityService : AccessibilityService() {
         }
 
         val gap = (8 * resources.displayMetrics.density).toInt()
-        val newX = stopParams.x
+        val gapBetweenButtons = (6 * resources.displayMetrics.density).toInt()
+        val refreshWidth = if (refreshButton.width > 0) refreshButton.width else {
+            refreshButton.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                ),
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    0, android.view.View.MeasureSpec.UNSPECIFIED
+                )
+            )
+            refreshButton.measuredWidth
+        }
+        val honeyButton = shortTimeHoneyOverlay
+        val honeyParams = shortTimeHoneyOverlayParams
+        val honeyWidth = if (honeyButton == null) 0 else {
+            if (honeyButton.width > 0) honeyButton.width else {
+                honeyButton.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        0, android.view.View.MeasureSpec.UNSPECIFIED
+                    ),
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        0, android.view.View.MeasureSpec.UNSPECIFIED
+                    )
+                )
+                honeyButton.measuredWidth
+            }
+        }
+        // 두 버튼 묶음의 왼쪽 끝을 '다시 시작' 버튼의 왼쪽 끝에 맞춘다.
+        // Gravity.END 기준이므로 refreshParams.x를 보정해 빈 공간 없이 정렬한다.
+        val newX = (stopParams.x + stopButton.width - refreshWidth).coerceAtLeast(0)
         val newY = stopParams.y + stopHeight + gap
         val positionChanged = refreshParams.x != newX || refreshParams.y != newY
         refreshParams.x = newX
@@ -929,24 +958,8 @@ class CallAccessibilityService : AccessibilityService() {
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
             if (positionChanged) wm.updateViewLayout(refreshButton, refreshParams)
-            val honeyButton = shortTimeHoneyOverlay
-            val honeyParams = shortTimeHoneyOverlayParams
             if (honeyButton != null && honeyParams != null) {
-                var honeyWidth = honeyButton.width
-                if (honeyWidth <= 0) {
-                    honeyButton.measure(
-                        android.view.View.MeasureSpec.makeMeasureSpec(
-                            0, android.view.View.MeasureSpec.UNSPECIFIED
-                        ),
-                        android.view.View.MeasureSpec.makeMeasureSpec(
-                            0, android.view.View.MeasureSpec.UNSPECIFIED
-                        )
-                    )
-                    honeyWidth = honeyButton.measuredWidth
-                }
-                val gapBetweenButtons = (6 * resources.displayMetrics.density).toInt()
-                // Gravity.END에서는 x가 작을수록 화면 오른쪽에 배치된다.
-                // 꿀카드 버튼을 새로고침 버튼의 오른쪽에 둔다.
+                // Gravity.END에서 더 작은 x가 화면 오른쪽이므로 O/X를 새로고침 오른쪽에 둔다.
                 val honeyX = (refreshParams.x - honeyWidth - gapBetweenButtons).coerceAtLeast(0)
                 val honeyY = refreshParams.y
                 if (honeyParams.x != honeyX || honeyParams.y != honeyY) {
