@@ -2097,7 +2097,8 @@ class CallAccessibilityService : AccessibilityService() {
                 detail = "상단 팝업 1차 제휴 제외; 제휴=${isAffiliate}; 원본 텍스트=[${rawText}]",
                 fingerprint = fingerprint,
                 source = "상단 팝업",
-                actualOrigin = currentOrigin
+                actualOrigin = currentOrigin,
+                detailOrigin = info.customerOrigin
             )
         }
         val screenBounds = Rect()
