@@ -810,7 +810,7 @@ class CallAccessibilityService : AccessibilityService() {
         val button = TextView(this).apply {
             textSize = 11f
             setTextColor(Color.WHITE)
-            setPadding(14, 8, 14, 8)
+            setPadding(24, 8, 24, 8)
             gravity = Gravity.CENTER
             isClickable = true
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -932,8 +932,22 @@ class CallAccessibilityService : AccessibilityService() {
             val honeyButton = shortTimeHoneyOverlay
             val honeyParams = shortTimeHoneyOverlayParams
             if (honeyButton != null && honeyParams != null) {
-                val honeyX = refreshParams.x + refreshButton.width +
-                    (6 * resources.displayMetrics.density).toInt()
+                var honeyWidth = honeyButton.width
+                if (honeyWidth <= 0) {
+                    honeyButton.measure(
+                        android.view.View.MeasureSpec.makeMeasureSpec(
+                            0, android.view.View.MeasureSpec.UNSPECIFIED
+                        ),
+                        android.view.View.MeasureSpec.makeMeasureSpec(
+                            0, android.view.View.MeasureSpec.UNSPECIFIED
+                        )
+                    )
+                    honeyWidth = honeyButton.measuredWidth
+                }
+                val gapBetweenButtons = (6 * resources.displayMetrics.density).toInt()
+                // Gravity.END에서는 x가 작을수록 화면 오른쪽에 배치된다.
+                // 꿀카드 버튼을 새로고침 버튼의 오른쪽에 둔다.
+                val honeyX = (refreshParams.x - honeyWidth - gapBetweenButtons).coerceAtLeast(0)
                 val honeyY = refreshParams.y
                 if (honeyParams.x != honeyX || honeyParams.y != honeyY) {
                     honeyParams.x = honeyX
