@@ -524,6 +524,9 @@ class MainActivity : AppCompatActivity() {
                     preferences.getString("destinationPresets", "[]") ?: "[]"
                 )
             )
+            put(PREF_SHORT_TIME_MINUTES, preferences.getInt(PREF_SHORT_TIME_MINUTES, 5))
+            put(PREF_SHORT_TIME_FARE, preferences.getInt(PREF_SHORT_TIME_FARE, 12000))
+            put(PREF_SHORT_TIME_ENABLED, preferences.getBoolean(PREF_SHORT_TIME_ENABLED, false))
         }
 
         return JSONObject().apply {
@@ -705,6 +708,13 @@ class MainActivity : AppCompatActivity() {
                 settings.optBoolean(PREF_RECOMMENDED_FARE, false)
             val waypointPriorityEnabled =
                 settings.optBoolean(PREF_WAYPOINT_PRIORITY, true)
+            val shortTimeMinutes = settings.optInt(PREF_SHORT_TIME_MINUTES, 5)
+            val shortTimeFare = settings.optInt(PREF_SHORT_TIME_FARE, 12000)
+            val shortTimeEnabled = settings.optBoolean(PREF_SHORT_TIME_ENABLED, false)
+
+            if (shortTimeMinutes !in 1..60 || shortTimeFare !in 0..1000000) {
+                throw Exception("단시간 꿀카드 시간은 1~60분, 금액은 0~1,000,000원 범위여야 합니다.")
+            }
 
             val blacklistEnabled =
                 settings.optBoolean(PREF_BLACKLIST_ENABLED, true)
@@ -747,6 +757,9 @@ class MainActivity : AppCompatActivity() {
                 .putBoolean(PREF_RECOMMENDED_FARE, recommendedFareEnabled)
                 .putBoolean(PREF_WAYPOINT_PRIORITY, waypointPriorityEnabled)
                 .putBoolean(PREF_BLACKLIST_ENABLED, blacklistEnabled)
+                .putInt(PREF_SHORT_TIME_MINUTES, shortTimeMinutes)
+                .putInt(PREF_SHORT_TIME_FARE, shortTimeFare)
+                .putBoolean(PREF_SHORT_TIME_ENABLED, shortTimeEnabled)
                 .putString(
                     PREF_BLACKLIST,
                     JSONArray(blacklistWords.distinctBy {
