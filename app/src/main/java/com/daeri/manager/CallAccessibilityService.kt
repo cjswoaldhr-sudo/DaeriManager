@@ -3130,6 +3130,11 @@ class CallAccessibilityService : AccessibilityService() {
             .trim()
     }
 
+    // 목적지 금액 규칙은 주소의 띄어쓰기를 보존해 단어 경계를 유지한다.
+    private fun normalizeDestinationRuleText(text: String): String {
+        return text.replace('\u00A0', ' ').trim()
+    }
+
     private fun getDestinationBlacklist(): List<String> =
         decisionSettings.destinationBlacklist
 
@@ -3229,8 +3234,9 @@ class CallAccessibilityService : AccessibilityService() {
                 val item = array.optJSONObject(i) ?: continue
                 val origin = item.optString("origin", "")
                     .trim().replace(" ", "").replace('\u00A0', ' ')
-                val destination = item.optString("destination", "")
-                    .trim().replace(" ", "").replace('\u00A0', ' ')
+                val destination = normalizeDestinationRuleText(
+                    item.optString("destination", "")
+                )
                 val price = item.optString("price").toIntOrNull()
                 val enabled = item.optBoolean("enabled", true)
                 val priority = item.optInt("priority", 2).let {
@@ -3767,6 +3773,7 @@ class CallAccessibilityService : AccessibilityService() {
             .trim()
 
         val normalizedDestination = normalizeBlacklistText(destination)
+        val normalizedRuleDestination = normalizeDestinationRuleText(destination)
 
         val allowedDistanceKm = getAllowedDistanceKm(origin, settings.originDistanceRules)
         val actualDistanceKm = parseDistanceKm(distance)
@@ -3787,10 +3794,16 @@ class CallAccessibilityService : AccessibilityService() {
 
         val defaultRules = allRules.filter { it.origin.isBlank() }
 
-        fun destinationKeywords(value: String): List<String> {
+        fun destinationKeywords(value: String, priority: Int): List<String> {
             return value
                 .split(',', '，')
-                .map { normalizeBlacklistText(it) }
+                .map {
+                    if (priority == 1) {
+                        normalizeBlacklistText(it)
+                    } else {
+                        normalizeDestinationRuleText(it)
+                    }
+                }
                 .filter { it.isNotBlank() }
         }
 
@@ -3855,20 +3868,20 @@ class CallAccessibilityService : AccessibilityService() {
             val specificMatches = rules.mapNotNull { rule ->
                 if (rule.destination.isBlank()) return@mapNotNull null
 
-                val ruleKeywords = destinationKeywords(rule.destination)
+                val ruleKeywords = destinationKeywords(rule.destination, rule.priority)
                 val matchedKeyword = ruleKeywords
                     .filter { keyword ->
                         if (rule.priority == 1) {
                             administrativeDestinationParts.any { part -> part.contains(keyword) }
                         } else {
-                            normalizedDestination.contains(keyword)
+                            normalizedRuleDestination.contains(keyword)
                         }
                     }
                     .maxByOrNull { keyword ->
                         if (rule.priority == 1) {
                             administrativeDestinationParts.indexOfLast { it.contains(keyword) }
                         } else {
-                            normalizedDestination.lastIndexOf(keyword) + keyword.length
+                            normalizedRuleDestination.lastIndexOf(keyword) + keyword.length
                         }
                     }
                     ?: return@mapNotNull null
@@ -3876,24 +3889,18 @@ class CallAccessibilityService : AccessibilityService() {
                 val matchedKeywordEnd = if (rule.priority == 1) {
                     administrativeDestinationParts.indexOfLast { it.contains(matchedKeyword) }
                 } else {
-                    normalizedDestination.lastIndexOf(matchedKeyword) + matchedKeyword.length
+                    normalizedRuleDestination.lastIndexOf(matchedKeyword) + matchedKeyword.length
                 }
 
                 Triple(rule, matchedKeywordEnd, matchedKeyword.length)
             }
 
-            // 2번 개별 규칙이 여러 줄 동시에 맞으면 임의로 금액을 고르지 않는다.
+            // 개별 규칙이 여러 개 일치하면 가장 높은 최소 수락 금액을 적용한다.
             val individualMatches = specificMatches.filter { it.first.priority == 2 }
-            if (individualMatches.size > 1) {
-                val names = individualMatches.joinToString(", ") { it.first.destination }
+            if (individualMatches.isNotEmpty()) {
+                val highestPriceMatch = individualMatches.maxByOrNull { it.first.minPrice }!!
                 return RuleSelection(
-                    priority = 2,
-                    conflict = "개별 규칙 중복: $names"
-                )
-            }
-            if (individualMatches.size == 1) {
-                return RuleSelection(
-                    rule = individualMatches.first().first,
+                    rule = highestPriceMatch.first,
                     priority = 2
                 )
             }
@@ -4042,11 +4049,11 @@ class CallAccessibilityService : AccessibilityService() {
 
         val hasAnyDestinationMatch = allRules.any { rule ->
             rule.destination.isBlank() ||
-                    destinationKeywords(rule.destination).any { keyword ->
+                    destinationKeywords(rule.destination, rule.priority).any { keyword ->
                         if (rule.priority == 1) {
                             administrativeDestinationParts.any { part -> part.contains(keyword) }
                         } else {
-                            normalizedDestination.contains(keyword)
+                            normalizedRuleDestination.contains(keyword)
                         }
                     }
         }
