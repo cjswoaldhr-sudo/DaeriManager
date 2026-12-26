@@ -31,18 +31,7 @@
                 android:letterSpacing="0.12"
                 android:gravity="center" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="기준 버전 1.0.3"
-                android:textColor="#24558B"
-                android:textSize="11sp"
-                android:textStyle="bold"
-                android:background="#EAF2FF"
-                android:paddingLeft="9dp"
-                android:paddingRight="9dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp" />
+
         </LinearLayout>
 
         <TextView
@@ -135,6 +124,17 @@
                 android:textSize="17sp"
                 android:textStyle="bold"
                 android:paddingBottom="14dp" />
+            
+            <TextView
+                android:id="@+id/appVersionText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="앱 버전 확인 중"
+                android:textColor="#24558B"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:gravity="end"
+                android:paddingBottom="10dp" />
 
             <TextView
                 android:layout_width="wrap_content"
