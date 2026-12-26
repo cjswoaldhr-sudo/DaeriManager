@@ -621,6 +621,7 @@ class CallAccessibilityService : AccessibilityService() {
             setTextColor(Color.WHITE)
             setPadding(20, 13, 20, 13)
             gravity = Gravity.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             // 두 상태 문구 중 더 넓은 쪽을 기준으로 버튼 너비를 고정한다.
             val labelPaint = android.text.TextPaint(paint)
             minWidth = maxOf(
@@ -628,7 +629,6 @@ class CallAccessibilityService : AccessibilityService() {
                 labelPaint.measureText("▶  다시 시작")
             ).toInt() + paddingLeft + paddingRight + 2
             isClickable = true
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
             elevation = 10f
 
             background = GradientDrawable().apply {
