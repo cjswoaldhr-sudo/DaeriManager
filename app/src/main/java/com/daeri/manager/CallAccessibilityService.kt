@@ -1625,11 +1625,11 @@ class CallAccessibilityService : AccessibilityService() {
 
         val candidates = mutableListOf<AutomationCandidate>()
 
-        cards.forEach { card ->
+        for (card in cards) {
             // 같은 카드라도 매 스캔마다 현재 접근성 트리의 값을 다시 읽는다.
             // 콜 정보가 갱신됐는데 이전 캐시 결과 때문에 재분석을 건너뛰는 일을 방지한다.
             val detectedAtElapsedMs = SystemClock.elapsedRealtime()
-            val info = analyzeLowerCallCard(card) ?: return@forEach
+            val info = analyzeLowerCallCard(card) ?: continue
             val fingerprint = createFingerprint(info)
             if (isProcessedCallDuplicate(info)) {
                 Log.d(
@@ -1652,7 +1652,7 @@ class CallAccessibilityService : AccessibilityService() {
                         actualOrigin = currentOrigin
                     )
                 }
-                return@forEach
+                continue
             }
 
             // 매크로 실행 중 분석한 콜은, 매크로 시작 전에 이미 화면에 떠 있던 콜도 포함해
@@ -1689,8 +1689,8 @@ class CallAccessibilityService : AccessibilityService() {
                     info.decision, timingMessage, fingerprint
                 )
             }
-            if (!info.decision.startsWith("수락 후보")) return@forEach
-            val fare = info.fare ?: return@forEach
+            if (!info.decision.startsWith("수락 후보")) continue
+            val fare = info.fare ?: continue
             rememberCallDetection(fingerprint, detectedAtElapsedMs)
             rememberCallDecisionCompleted(fingerprint)
             if (candidates.none { areSameCallIdentity(it.info, info) }) {
@@ -1698,6 +1698,7 @@ class CallAccessibilityService : AccessibilityService() {
                     AutomationCandidate(card, info, fare, fingerprint)
                 )
             }
+            if (info.isShortTimeHoney) break
         }
 
         if (candidates.isEmpty()) {
