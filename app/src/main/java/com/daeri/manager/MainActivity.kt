@@ -48,6 +48,9 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+        private const val PREF_SHORT_TIME_ENABLED = "shortTimeHoneyEnabled"
+        private const val PREF_SHORT_TIME_MINUTES = "shortTimeHoneyMinutes"
+        private const val PREF_SHORT_TIME_FARE = "shortTimeHoneyFare"
 
         private const val DEFAULT_ACCEPTANCE_DISTANCE = "3.0"
         private const val MIN_ACCEPTANCE_DISTANCE = 0.1
@@ -64,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var preferences: SharedPreferences
     private lateinit var intervalInput: EditText
     private lateinit var waypointMinPriceInput: EditText
+    private lateinit var shortTimeMinutesInput: EditText
+    private lateinit var shortTimeFareInput: EditText
     private lateinit var groupsContainer: LinearLayout
 
 
@@ -960,6 +965,45 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { AdministrativeAreaMapDialog(this@MainActivity).show() }
         }
 
+        val shortTimeHoneySection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(245, 248, 252))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.rgb(210, 220, 232))
+            }
+        }
+        shortTimeHoneySection.addView(TextView(this).apply {
+            text = "단시간 꿀카드"
+            textSize = 14f
+            setTextColor(Color.rgb(35, 55, 80))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+        val shortTimeInputsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        shortTimeMinutesInput = EditText(this).apply {
+            hint = "시간(분)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            textSize = 13f
+        }
+        shortTimeFareInput = EditText(this).apply {
+            hint = "금액(원)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            textSize = 13f
+        }
+        shortTimeInputsRow.addView(shortTimeMinutesInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+            marginEnd = dp(6)
+        })
+        shortTimeInputsRow.addView(shortTimeFareInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+            marginStart = dp(6)
+        })
+        shortTimeHoneySection.addView(shortTimeInputsRow)
+
         (excludeAffiliate.parent as? ViewGroup)?.let { parent ->
             val index = parent.indexOfChild(excludeAffiliate)
 
@@ -1029,6 +1073,16 @@ class MainActivity : AppCompatActivity() {
                         topMargin = dp(3)
                     }
                 )
+                parent.addView(
+                    shortTimeHoneySection,
+                    index + 5,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = dp(8)
+                    }
+                )
             }
         }
 
@@ -1038,6 +1092,13 @@ class MainActivity : AppCompatActivity() {
         )
 
         addCommaFormatter(waypointMinPriceInput)
+        shortTimeMinutesInput.setText(
+            preferences.getInt(PREF_SHORT_TIME_MINUTES, 5).toString()
+        )
+        shortTimeFareInput.setText(
+            formatNumber(preferences.getInt(PREF_SHORT_TIME_FARE, 12000).toString())
+        )
+        addCommaFormatter(shortTimeFareInput)
 
         // 저장된 출발지와 목적지 설정을 먼저 복원
         loadRules()
@@ -1154,6 +1215,28 @@ class MainActivity : AppCompatActivity() {
                 saveTextSettings()
             }
 
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        shortTimeMinutesInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val minutes = s?.toString()?.toIntOrNull()
+                if (!isLoadingSettings && minutes != null && minutes in 1..60) {
+                    preferences.edit().putInt(PREF_SHORT_TIME_MINUTES, minutes).apply()
+                }
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        shortTimeFareInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val fare = cleanNumber(s?.toString().orEmpty()).toIntOrNull()
+                if (!isLoadingSettings && fare != null && fare in 10000..1000000) {
+                    preferences.edit().putInt(PREF_SHORT_TIME_FARE, fare).apply()
+                }
+            }
             override fun afterTextChanged(s: Editable?) {}
         })
 
