@@ -48,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+        private const val PREF_ORIGIN_EXCLUSIONS = "originExclusionAreas"
         private const val PREF_SHORT_TIME_ENABLED = "shortTimeHoneyEnabled"
         private const val PREF_SHORT_TIME_MINUTES = "shortTimeHoneyMinutes"
         private const val PREF_SHORT_TIME_FARE = "shortTimeHoneyFare"
@@ -519,6 +520,12 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             put(
+                PREF_ORIGIN_EXCLUSIONS,
+                JSONArray(
+                    preferences.getString(PREF_ORIGIN_EXCLUSIONS, "[]") ?: "[]"
+                )
+            )
+            put(
                 "destinationPresets",
                 JSONArray(
                     preferences.getString("destinationPresets", "[]") ?: "[]"
@@ -701,6 +708,17 @@ class MainActivity : AppCompatActivity() {
                 })
             }
 
+            val originExclusionArray =
+                settings.optJSONArray(PREF_ORIGIN_EXCLUSIONS) ?: JSONArray()
+            val originExclusionAreas = mutableListOf<String>()
+            for (i in 0 until originExclusionArray.length()) {
+                val area = originExclusionArray.optString(i, "").trim()
+                if (area.length > 100) {
+                    throw Exception("출발지 예외 지역은 하나당 100자 이하로 입력해주세요.")
+                }
+                if (area.isNotBlank()) originExclusionAreas.add(area)
+            }
+
             val interval = settings.optString("intervalSeconds", "0.5")
             val waypointPrice = settings.optString("waypointMinPrice", "0")
             val excludeAffiliate = settings.optBoolean("excludeAffiliate", true)
@@ -768,6 +786,10 @@ class MainActivity : AppCompatActivity() {
                 )
                 .putString("longDistanceRules", rules.toString())
                 .putString(PREF_ORIGIN_DISTANCES, validatedDistances.toString())
+                .putString(
+                    PREF_ORIGIN_EXCLUSIONS,
+                    JSONArray(originExclusionAreas.distinctBy { normalizeOrigin(it) }).toString()
+                )
                 .putString("destinationPresets", presets.toString())
                 .apply()
 
@@ -964,6 +986,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showBlacklistEditor() }
         }
 
+        val originExclusionButton = Button(this).apply {
+            text = "출발지 예외 지역 관리"
+            textSize = 13f
+            minHeight = dp(42)
+            setOnClickListener { showOriginExclusionEditor() }
+        }
+
         val areaDictionaryButton = Button(this).apply {
             text = "천안·아산 행정구역 사전 보기"
             textSize = 12f
@@ -1066,8 +1095,19 @@ class MainActivity : AppCompatActivity() {
                 )
 
                 parent.addView(
-                    areaDictionaryButton,
+                    originExclusionButton,
                     index + 3,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(42)
+                    ).apply {
+                        topMargin = dp(4)
+                    }
+                )
+
+                parent.addView(
+                    areaDictionaryButton,
+                    index + 4,
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(38)
@@ -1078,7 +1118,7 @@ class MainActivity : AppCompatActivity() {
 
                 parent.addView(
                     areaMapButton,
-                    index + 4,
+                    index + 5,
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         dp(38)
@@ -1088,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 parent.addView(
                     shortTimeHoneySection,
-                    index + 5,
+                    index + 6,
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
@@ -2156,6 +2196,114 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        dialog.show()
+    }
+
+    // --------------------------------------------------
+    // 출발지 예외 지역 관리
+    // --------------------------------------------------
+
+    private fun showOriginExclusionEditor() {
+        val savedAreas = mutableListOf<String>()
+        try {
+            val array = JSONArray(
+                preferences.getString(PREF_ORIGIN_EXCLUSIONS, "[]") ?: "[]"
+            )
+            for (i in 0 until array.length()) {
+                val area = array.optString(i, "").trim()
+                if (area.isNotBlank()) savedAreas.add(area)
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("DaeriManager", "출발지 예외 지역 읽기 실패", e)
+        }
+
+        val input = EditText(this).apply {
+            hint = "제외할 출발지 동네를 입력하세요.\n쉼표 또는 줄바꿈으로 구분"
+            setHintTextColor(Color.GRAY)
+            setTextColor(Color.BLACK)
+            textSize = 15f
+            gravity = Gravity.TOP
+            inputType =
+                android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            maxLines = 8
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setBackgroundResource(android.R.drawable.edit_text)
+            setText(savedAreas.joinToString("\n"))
+        }
+
+        val description = TextView(this).apply {
+            text = "등록한 동네에서 출발하는 콜은 거리와 관계없이 상세 분석 전에 제외합니다.\n" +
+                "등록하지 않은 지역은 기존 허용 거리 설정을 그대로 적용합니다.\n\n" +
+                "예시: 신부, 병천"
+            textSize = 13f
+            setTextColor(CHECKBOX_TEXT)
+            setPadding(0, 0, 0, dp(10))
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(description)
+            addView(input, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(160)
+            ))
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("출발지 예외 지역 관리")
+            .setView(container)
+            .setPositiveButton("저장", null)
+            .setNegativeButton("취소", null)
+            .setNeutralButton("전체 삭제", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val areas = input.text.toString()
+                    .split(Regex("[,，、;\\n]+"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+
+                if (areas.any { it.length > 100 }) {
+                    input.error = "지역 이름은 하나당 100자 이하로 입력해주세요."
+                    return@setOnClickListener
+                }
+
+                val uniqueAreas = areas.distinctBy { normalizeOrigin(it) }
+                val array = JSONArray()
+                uniqueAreas.forEach { array.put(it) }
+
+                preferences.edit()
+                    .putString(PREF_ORIGIN_EXCLUSIONS, array.toString())
+                    .apply()
+
+                Toast.makeText(
+                    this, "출발지 예외 지역 " + uniqueAreas.size + "개 저장 완료",
+                    Toast.LENGTH_SHORT
+                ).show()
+                dialog.dismiss()
+            }
+
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("출발지 예외 지역 전체 삭제")
+                    .setMessage("등록된 출발지 예외 지역을 모두 삭제할까요?")
+                    .setPositiveButton("삭제") { _, _ ->
+                        preferences.edit()
+                            .putString(PREF_ORIGIN_EXCLUSIONS, "[]")
+                            .apply()
+                        Toast.makeText(
+                            this, "출발지 예외 지역을 모두 삭제했습니다.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            }
+        }
         dialog.show()
     }
 
