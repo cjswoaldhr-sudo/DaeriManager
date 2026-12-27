@@ -3996,7 +3996,8 @@ class CallAccessibilityService : AccessibilityService() {
             val isShortTimeHoney = honeyEnabled && durationMinutes != null &&
                 durationMinutes <= honeyMinutes && fare != null && fare > honeyFare &&
                 actualDistanceKm != null && !isDistanceExceeded &&
-                matchedBlacklistWord == null && !(isAffiliate && excludeAffiliate)
+                matchedOriginExclusion == null && matchedBlacklistWord == null &&
+                !(isAffiliate && excludeAffiliate)
 
             val entryDecision = when {
                 matchedOriginExclusion != null ->
@@ -4248,8 +4249,9 @@ class CallAccessibilityService : AccessibilityService() {
         val honeyMinutes = honeyPreferences.getInt(PREF_SHORT_TIME_MINUTES, 5)
         val honeyFare = honeyPreferences.getInt(PREF_SHORT_TIME_FARE, 12000)
         val effectiveDurationMinutes = durationMinutes ?: baseInfo?.durationMinutes
-        val isShortTimeHoney = honeyEnabled && effectiveDurationMinutes != null &&
-            effectiveDurationMinutes <= honeyMinutes && fare != null && fare > honeyFare
+        val isShortTimeHoney = honeyEnabled && matchedOriginExclusion == null &&
+            effectiveDurationMinutes != null && effectiveDurationMinutes <= honeyMinutes &&
+            fare != null && fare > honeyFare
 
         val decision = when {
             matchedOriginExclusion != null ->
