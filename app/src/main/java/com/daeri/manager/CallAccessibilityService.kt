@@ -35,6 +35,7 @@ class CallAccessibilityService : AccessibilityService() {
         private const val PREF_BLACKLIST_ENABLED = "destinationBlacklistEnabled"
         private const val PREF_BLACKLIST = "destinationBlacklist"
         private const val PREF_ORIGIN_DISTANCES = "originAcceptanceDistances"
+        private const val PREF_ORIGIN_EXCLUSIONS = "originExclusionAreas"
         private const val PREF_AUTO_REFRESH_ENABLED = "autoRefreshEnabled"
         private const val PREF_SHORT_TIME_ENABLED = "shortTimeHoneyEnabled"
         private const val PREF_SHORT_TIME_MINUTES = "shortTimeHoneyMinutes"
@@ -100,6 +101,7 @@ class CallAccessibilityService : AccessibilityService() {
         val longDistanceRules: List<LongDistanceRule> = emptyList(),
         val destinationBlacklist: List<String> = emptyList(),
         val originDistanceRules: List<OriginDistanceRule> = emptyList(),
+        val originExclusionAreas: List<String> = emptyList(),
         val excludeAffiliate: Boolean = true,
         val recommendedFareEnabled: Boolean = false,
         val waypointMinPrice: Int = 0
@@ -3435,6 +3437,18 @@ class CallAccessibilityService : AccessibilityService() {
             Log.e(TAG_RESULT, "출발지별 KM 설정 읽기 실패", e)
         }
 
+        val originExclusionAreas = mutableListOf<String>()
+        val savedOriginExclusions = preferences.getString(PREF_ORIGIN_EXCLUSIONS, "[]") ?: "[]"
+        try {
+            val array = JSONArray(savedOriginExclusions)
+            for (i in 0 until array.length()) {
+                val area = normalizeBlacklistText(array.optString(i, ""))
+                if (area.isNotBlank()) originExclusionAreas.add(area)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG_RESULT, "출발지 예외 지역 설정 읽기 실패", e)
+        }
+
         val waypointMinPrice = preferences.getString("waypointMinPrice", "0")
             ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
 
@@ -3442,6 +3456,7 @@ class CallAccessibilityService : AccessibilityService() {
             longDistanceRules = longDistanceRules.toList(),
             destinationBlacklist = blacklist.distinct(),
             originDistanceRules = originDistanceRules.toList(),
+            originExclusionAreas = originExclusionAreas.distinct(),
             excludeAffiliate = preferences.getBoolean("excludeAffiliate", true),
             recommendedFareEnabled = preferences.getBoolean(PREF_RECOMMENDED_FARE, false),
             waypointMinPrice = waypointMinPrice
@@ -3923,6 +3938,10 @@ class CallAccessibilityService : AccessibilityService() {
             .trim()
 
         val normalizedDestination = normalizeBlacklistText(destination)
+        val normalizedCustomerOrigin = normalizeBlacklistText(customerOrigin)
+        val matchedOriginExclusion = settings.originExclusionAreas.firstOrNull { area ->
+            normalizedCustomerOrigin.contains(area)
+        }
         val normalizedRuleDestination = normalizeDestinationRuleText(destination)
 
         val allowedDistanceKm = getAllowedDistanceKm(origin, settings.originDistanceRules)
@@ -3980,6 +3999,8 @@ class CallAccessibilityService : AccessibilityService() {
                 matchedBlacklistWord == null && !(isAffiliate && excludeAffiliate)
 
             val entryDecision = when {
+                matchedOriginExclusion != null ->
+                    "제외: 출발지 예외 지역 ($matchedOriginExclusion)"
                 matchedBlacklistWord != null ->
                     "제외: 목적지 블랙리스트 ($matchedBlacklistWord)"
                 isAffiliate && excludeAffiliate ->
@@ -4231,6 +4252,9 @@ class CallAccessibilityService : AccessibilityService() {
             effectiveDurationMinutes <= honeyMinutes && fare != null && fare > honeyFare
 
         val decision = when {
+            matchedOriginExclusion != null ->
+                "제외: 출발지 예외 지역 ($matchedOriginExclusion)"
+
             actualDistanceKm == null ->
                 "제외: 콜 거리 확인 실패"
 
