@@ -1017,7 +1017,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         shortTimeHoneySection.addView(TextView(this).apply {
-            text = "단시간 꿀카드"
+            text = "▶ 단시간 꿀카드"
             textSize = 14f
             setTextColor(Color.rgb(35, 55, 80))
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -1027,21 +1027,45 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         shortTimeMinutesInput = EditText(this).apply {
-            hint = "시간(분)"
+            hint = ""
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
             textSize = 13f
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.rgb(145, 155, 168))
         }
         shortTimeFareInput = EditText(this).apply {
-            hint = "금액(원)"
+            hint = ""
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
             textSize = 13f
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.rgb(145, 155, 168))
         }
-        shortTimeInputsRow.addView(shortTimeMinutesInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+        val shortTimeMinutesField = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(shortTimeMinutesInput, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "(분 운행)"
+                textSize = 11f
+                setTextColor(Color.rgb(125, 135, 148))
+            })
+        }
+        val shortTimeFareField = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(shortTimeFareInput, LinearLayout.LayoutParams(0, dp(44), 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "(최소가격)"
+                textSize = 11f
+                setTextColor(Color.rgb(125, 135, 148))
+            })
+        }
+        shortTimeInputsRow.addView(shortTimeMinutesField, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             marginEnd = dp(6)
         })
-        shortTimeInputsRow.addView(shortTimeFareInput, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+        shortTimeInputsRow.addView(shortTimeFareField, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
             marginStart = dp(6)
         })
         shortTimeHoneySection.addView(shortTimeInputsRow)
