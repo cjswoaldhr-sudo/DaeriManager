@@ -133,7 +133,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
 
 const SIG_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/sig.geojson';
 const EMD_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/emd.geojson';
-const RI_URLS=['41','43','30','36','44'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
+const RI_URLS=['11','26','27','28','29','30','31','36','41','42','43','44','45','46','47','48','50'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
 let cityFeatures=[];
 let emdFeatures=null;
 let riFeatures=null;
@@ -158,7 +158,7 @@ function supportedRegion(f){
  const p=propsOf(f);
  const sido=String(p.SIDO_NM||'');
  const name=fullName(f);
- return ['경기도','충청북도','대전광역시','세종특별자치시','충청남도'].includes(sido);
+ return sido.length>0;
 }
 function styleCity(){return {color:'#2768b2',weight:2.2,opacity:.95,fillColor:'#5b9ce8',fillOpacity:.08}}
 function styleEmd(){return {color:'#64748b',weight:1,opacity:.75,fillColor:'#dbeafe',fillOpacity:.10}}
@@ -174,7 +174,7 @@ async function loadCityBoundaries(){
   const data=await response.json();
   cityFeatures=(data.features||[]).filter(supportedRegion);
   cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
-  setStatus('지도 준비 완료 · 경기도·충청북도·대전·세종·충청남도 선택 가능'); populateProvinceSelect();
+  setStatus('지도 준비 완료 · 전국 시·도 선택 가능'); populateProvinceSelect();
  }catch(e){setStatus('행정구역 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
 }
 async function loadEmdBoundaries(){
@@ -188,7 +188,7 @@ async function loadEmdBoundaries(){
   emdFeatures=(data.features||[]).filter(supportedRegion);
   if(emdLayer)map.removeLayer(emdLayer);
   emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures},{style:styleEmd}).addTo(map);
-  setStatus('읍·면·동 경계 준비 완료 · 시·군·구와 읍·면·동을 선택할 수 있습니다.'); populateUnitSelect();
+  setStatus('읍·면·동 경계 준비 완료 · 시·군·구와 읍·면·동을 선택할 수 있습니다.'); 
  }catch(e){setStatus('상세 경계 다운로드 실패 · 잠시 후 다시 시도해 주세요.')}
  finally{emdLoading=false}
 }
@@ -217,7 +217,7 @@ async function loadRiBoundaries(){
    const parent=parentByHjd.get(String(p.emd_adm));
    const sgg=sggByCode.get(String(p.sgg));
    const code=String(p.li_cd||'').slice(0,2);
-   const sidoByCode={'41':'경기도','43':'충청북도','30':'대전광역시','36':'세종특별자치시','44':'충청남도'};
+   const sidoByCode={'11':'서울특별시','26':'부산광역시','27':'대구광역시','28':'인천광역시','29':'광주광역시','30':'대전광역시','31':'울산광역시','36':'세종특별자치시','41':'경기도','42':'강원특별자치도','43':'충청북도','44':'충청남도','45':'전북특별자치도','46':'전라남도','47':'경상북도','48':'경상남도','50':'제주특별자치도'};
    const sido=parent?.SIDO_NM||sidoByCode[code]||'';
    const sggName=parent?.SGG_NM||sgg?.SGG_NM||'';
    const emdName=parent?.HJD_NM||'';
