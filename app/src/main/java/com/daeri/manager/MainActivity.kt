@@ -2294,8 +2294,9 @@ class MainActivity : AppCompatActivity() {
                 "등록하지 않은 지역은 기존 허용 거리 설정을 그대로 적용합니다.\n\n" +
                 "예시: 신부, 병천"
             textSize = 13f
-            setTextColor(CHECKBOX_TEXT)
-            setPadding(0, 0, 0, dp(10))
+            setTextColor(Color.WHITE)
+            setBackgroundColor(CHECKBOX_BLUE)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
         }
 
         val container = LinearLayout(this).apply {
