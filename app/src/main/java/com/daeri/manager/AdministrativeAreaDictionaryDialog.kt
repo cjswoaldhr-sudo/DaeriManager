@@ -82,7 +82,9 @@ async function load(){
    const p=f.properties||{},sido=p.SIDO_NM||'',sgg=p.SGG_NM||'',unit=p.HJD_NM||p.EMD_KOR_NM||'';
    const path=[sido,sgg,unit].filter(Boolean).join(' ');
    if(p.HJD_CD)parent.set(String(p.HJD_CD),{sido,sgg,unit,path});
-   add(path,unit.endsWith('읍')?'읍':unit.endsWith('면')?'면':'동');
+   if(unit)add(path,unit.endsWith('읍')?'읍':unit.endsWith('면')?'면':'행정동');
+   const legalUnit=p.EMD_KOR_NM||'';
+   if(legalUnit&&legalUnit!==unit)add([sido,sgg,legalUnit].filter(Boolean).join(' '),'법정동');
   });
   (sig.features||[]).forEach(f=>{
    const p=f.properties||{};add([p.SIDO_NM,p.SGG_NM].filter(Boolean).join(' '),'시·군·구');
