@@ -88,8 +88,7 @@ input:focus{border-color:#2875d0}
 select{min-width:0;flex:1;width:33%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:9px 5px;font-size:12px;color:#243447}
 .selectors{display:flex;gap:5px;margin:8px 0}
 button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;font-size:13px;font-weight:700}
-.quick{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
-.quick button{height:32px;flex:1;padding:0 8px;white-space:nowrap;background:#edf4ff;color:#205a9e;border:1px solid #d4e4fa}
+.search .clear{width:38px;padding:0;background:#eef2f7;color:#526174;font-size:22px;font-weight:500}
 #status{font-size:11px;color:#64748b;margin-top:8px;min-height:14px}
 #results{display:none;max-height:120px;overflow:auto;margin-top:6px;border:1px solid #e1e7ef;border-radius:8px;background:white}
 .result{display:block;width:100%;padding:9px 10px;text-align:left;background:white;color:#25364a;border-radius:0;border-bottom:1px solid #edf1f5;font-weight:500}
@@ -110,13 +109,8 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
  </div>
  <div class="search">
   <input id="query" placeholder="주소 또는 지역명 검색 (예: 아산시 배방읍 북수리)" />
+  <button class="clear" onclick="clearSearch()" aria-label="검색어 초기화">×</button>
   <button onclick="searchArea()">검색</button>
- </div>
- <div class="quick">
-  <button onclick="zoomCity('천안시')">천안시 보기</button>
-  <button onclick="zoomCity('아산시')">아산시 보기</button>
-  <button onclick="zoomCity('경기도')">경기도 보기</button>
-  <button onclick="resetMap()">전국 보기</button>
  </div>
  <div id="status">전국 지도를 불러오는 중입니다.</div>
  <div id="results"></div>
@@ -144,6 +138,7 @@ let cityLayer=null;
 let emdLayer=null;
 let riLayer=null;
 let selectedLayer=null;
+let unitSelectedLayer=null;
 let selectedFeature=null;
 let emdLoading=false;
 let riLoading=false;
@@ -167,6 +162,7 @@ function styleCity(){return {color:'#2768b2',weight:2.2,opacity:.95,fillColor:'#
 function styleEmd(){return {color:'#64748b',weight:1,opacity:.75,fillColor:'#dbeafe',fillOpacity:.10}}
 function styleRi(){return {color:'#94a3b8',weight:.8,opacity:.7,fillColor:'#e2e8f0',fillOpacity:.06}}
 function selectedStyle(){return {color:'#e33d4f',weight:3,opacity:1,fillColor:'#ff6475',fillOpacity:.38}}
+function selectedUnitStyle(){return {color:'#e87916',weight:2.5,opacity:1,fillColor:'#f59e0b',fillOpacity:.48}}
 
 async function loadCityBoundaries(){
  if(cityLayer){return}
@@ -247,6 +243,7 @@ function populateProvinceSelect(){
 function onProvinceChange(){
  const province=document.getElementById('provinceSelect').value;
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(unitSelectedLayer){map.removeLayer(unitSelectedLayer);unitSelectedLayer=null}
  if(provinceLayer){map.removeLayer(provinceLayer);provinceLayer=null}
  const citySelect=document.getElementById('citySelect'),unitSelect=document.getElementById('unitSelect');
  fillSelect(citySelect,'시·군·구 선택',[]);fillSelect(unitSelect,'읍·면·동 선택',[]);
@@ -268,6 +265,7 @@ async function onCityChange(){
 function showCitySelection(province,city){
  const matches=cityFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city);
  if(!matches.length)return;
+ if(unitSelectedLayer){map.removeLayer(unitSelectedLayer);unitSelectedLayer=null}
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
  if(provinceLayer){map.removeLayer(provinceLayer);provinceLayer=null}
  selectedLayer=L.featureGroup(matches.map(f=>L.geoJSON(f,{style:selectedStyle}))).addTo(map);
@@ -277,7 +275,11 @@ function onUnitChange(){
  const province=document.getElementById('provinceSelect').value,city=document.getElementById('citySelect').value,unit=document.getElementById('unitSelect').value;
  if(!unit){showCitySelection(province,city);return}
  const feature=(emdFeatures||[]).find(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city&&(propsOf(f).HJD_NM===unit||propsOf(f).EMD_KOR_NM===unit));
- if(feature)selectArea(feature);
+ if(!feature)return;
+ if(unitSelectedLayer){map.removeLayer(unitSelectedLayer);unitSelectedLayer=null}
+ unitSelectedLayer=L.geoJSON(feature,{style:selectedUnitStyle}).addTo(map);
+ fitFeature(feature);
+ setStatus(province+' '+city+' '+unit+'을(를) 주황색으로 표시했습니다.');
 }
 function fitFeature(f){
  const layer=L.geoJSON(f);
@@ -295,6 +297,7 @@ function zoomCity(city){
 }
 function resetMap(){
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(unitSelectedLayer){map.removeLayer(unitSelectedLayer);unitSelectedLayer=null}
  if(emdLayer){map.removeLayer(emdLayer);emdLayer=null}
  if(riLayer){map.removeLayer(riLayer);riLayer=null}
  selectedFeature=null;
@@ -318,6 +321,7 @@ function showMatches(matches){
 }
 function selectArea(f){
  selectedFeature=f;
+ if(unitSelectedLayer){map.removeLayer(unitSelectedLayer);unitSelectedLayer=null}
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
  if(emdLayer)map.removeLayer(emdLayer);
  emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures||[]},{style:styleEmd}).addTo(map);
@@ -327,6 +331,11 @@ function selectArea(f){
  selectedLayer.bindPopup('<b>'+name+'</b><br>검색한 법정구역').openPopup();
  resultsEl.style.display='none';
  setStatus('선택 구역: '+name);
+}
+function clearSearch(){
+ document.getElementById('query').value='';
+ resultsEl.style.display='none';
+ setStatus('검색어를 지웠습니다.');
 }
 async function searchArea(){
  const q=document.getElementById('query').value.trim();
