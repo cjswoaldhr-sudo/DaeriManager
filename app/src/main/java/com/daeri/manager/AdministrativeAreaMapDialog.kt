@@ -131,9 +131,12 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
  maxZoom:19,attribution:'© OpenStreetMap contributors'
 }).addTo(map);
 
+const SIDO_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/ctprvn.geojson';
 const SIG_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/sig.geojson';
 const EMD_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/emd.geojson';
 const RI_URLS=['12','26','27','28','31','36','41','43','44','47','48','50','51','52'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
+let provinceFeatures=[];
+let provinceLayer=null;
 let cityFeatures=[];
 let emdFeatures=null;
 let riFeatures=null;
@@ -169,9 +172,10 @@ async function loadCityBoundaries(){
  if(cityLayer){return}
  setStatus('경기·충북·대전·세종·충남의 시·군·구 경계를 불러오는 중입니다.');
  try{
-  const response=await fetch(SIG_URL);
-  if(!response.ok) throw new Error('경계 데이터 응답 오류');
-  const data=await response.json();
+  const [provinceResponse,response]=await Promise.all([fetch(SIDO_URL),fetch(SIG_URL)]);
+  if(!provinceResponse.ok||!response.ok) throw new Error('경계 데이터 응답 오류');
+  const [provinceData,data]=await Promise.all([provinceResponse.json(),response.json()]);
+  provinceFeatures=provinceData.features||[];
   cityFeatures=(data.features||[]).filter(supportedRegion);
   cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
   setStatus('지도 준비 완료 · 전국 시·도 선택 가능'); populateProvinceSelect();
@@ -234,7 +238,7 @@ function fillSelect(select, firstLabel, values){
  values.forEach(value=>{const option=document.createElement('option');option.value=value;option.textContent=value;select.appendChild(option)});
 }
 function populateProvinceSelect(){
- const provinces=[...new Set(cityFeatures.map(f=>propsOf(f).SIDO_NM).filter(Boolean))].sort();
+ const provinces=provinceFeatures.map(f=>propsOf(f).CTP_KOR_NM).filter(Boolean).sort();
  fillSelect(document.getElementById('provinceSelect'),'시·도 선택',provinces);
 }
 function onProvinceChange(){
@@ -243,6 +247,8 @@ function onProvinceChange(){
  fillSelect(citySelect,'시·군·구 선택',[]);fillSelect(unitSelect,'읍·면·동 선택',[]);
  citySelect.disabled=!province;unitSelect.disabled=true;
  if(!province)return;
+ const provinceFeature=provinceFeatures.find(f=>propsOf(f).CTP_KOR_NM===province);
+ if(provinceFeature){if(provinceLayer)map.removeLayer(provinceLayer);provinceLayer=L.geoJSON(provinceFeature,{style:selectedStyle}).addTo(map);map.fitBounds(provinceLayer.getBounds(),{padding:[24,24]});setStatus(province+' 전체 경계를 표시했습니다.');}
  const cities=[...new Set(cityFeatures.filter(f=>propsOf(f).SIDO_NM===province).map(f=>propsOf(f).SGG_NM).filter(Boolean))].sort();
  fillSelect(citySelect,'시·군·구 선택',cities);
 }
@@ -258,6 +264,7 @@ function showCitySelection(province,city){
  const matches=cityFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city);
  if(!matches.length)return;
  if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(provinceLayer){map.removeLayer(provinceLayer);provinceLayer=null}
  selectedLayer=L.featureGroup(matches.map(f=>L.geoJSON(f,{style:selectedStyle}))).addTo(map);
  map.fitBounds(selectedLayer.getBounds(),{padding:[24,24]});setStatus(province+' '+city+' 전체 경계를 표시했습니다.');
 }
@@ -286,6 +293,7 @@ function resetMap(){
  if(emdLayer){map.removeLayer(emdLayer);emdLayer=null}
  if(riLayer){map.removeLayer(riLayer);riLayer=null}
  selectedFeature=null;
+ if(provinceLayer){map.removeLayer(provinceLayer);provinceLayer=null}
  map.setView([36.35,127.85],7);
  resultsEl.style.display='none';
  setStatus('전국 지도를 보고 있습니다.');
