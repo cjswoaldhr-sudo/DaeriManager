@@ -102,7 +102,7 @@ button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;f
 #orderList{overflow:auto;padding:8px 12px;min-height:120px}
 .order-row{display:flex;align-items:center;gap:10px;min-height:46px;padding:5px 9px;margin:4px 0;border:1px solid #e5eaf0;border-radius:9px;background:#fff;font-size:13px}
 .order-row.dragging{opacity:.35}
-.drag-handle{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:#f0f4f8;color:#536579;font-size:19px;touch-action:none;user-select:none}
+.drag-handle{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:#f0f4f8;color:#536579;font-size:19px;touch-action:none;user-select:none}\n#orderList{touch-action:pan-y}.order-row.dragging{pointer-events:none;opacity:.35}
 .order-row-name{flex:1}
 .order-foot{display:flex;justify-content:flex-end;gap:7px;padding:11px 14px;border-top:1px solid #e8edf3}
 .order-foot button{height:36px}
@@ -326,6 +326,9 @@ function onUnitChange(){
 }
 let orderTab='province';
 let draggingRow=null;
+let dragPointerId=null;
+const orderList=document.getElementById('orderList');
+
 function getOrderValues(type){
  if(type==='province')return provinceFeatures.map(f=>propsOf(f).CTP_KOR_NM).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).sort();
  const province=document.getElementById('provinceSelect').value;
@@ -338,21 +341,25 @@ function openOrderEditor(){
  document.getElementById('orderEditor').style.display='flex';
  renderOrderList();
 }
-function closeOrderEditor(){document.getElementById('orderEditor').style.display='none';draggingRow=null}
+function closeOrderEditor(){
+ finishOrderDrag();
+ document.getElementById('orderEditor').style.display='none';
+}
 function switchOrderTab(type){
+ finishOrderDrag();
  orderTab=type;
  document.getElementById('provinceOrderTab').classList.toggle('active',type==='province');
  document.getElementById('cityOrderTab').classList.toggle('active',type==='city');
  renderOrderList();
 }
 function renderOrderList(){
- const list=document.getElementById('orderList');
- list.innerHTML='';
+ finishOrderDrag();
+ orderList.innerHTML='';
  const province=document.getElementById('provinceSelect').value;
  const key=orderTab==='province'?'provinceOrder':'cityOrder_'+province;
  const values=applySavedOrder(getOrderValues(orderTab),key);
  if(orderTab==='city'&&!province){
-  list.textContent='먼저 지도에서 시·도를 선택한 뒤 시·군·구 순서를 조정할 수 있습니다.';
+  orderList.textContent='먼저 지도에서 시·도를 선택한 뒤 시·군·구 순서를 조정할 수 있습니다.';
   return;
  }
  values.forEach(name=>{
@@ -361,33 +368,43 @@ function renderOrderList(){
   const handle=document.createElement('div');
   handle.className='drag-handle';handle.textContent='☰';handle.setAttribute('aria-label','끌어서 순서 변경');
   const label=document.createElement('div');label.className='order-row-name';label.textContent=name;
-  row.append(handle,label);list.appendChild(row);
+  row.append(handle,label);orderList.appendChild(row);
   handle.addEventListener('pointerdown',event=>{
+   if(event.pointerType==='mouse'&&event.button!==0)return;
    event.preventDefault();
+   finishOrderDrag();
    draggingRow=row;
+   dragPointerId=event.pointerId;
    row.classList.add('dragging');
-   handle.setPointerCapture(event.pointerId);
+   try{orderList.setPointerCapture(event.pointerId)}catch(e){}
   });
-  handle.addEventListener('pointermove',event=>{
-   if(!draggingRow||draggingRow!==row)return;
-   const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('.order-row');
-   if(!target||target===row)return;
-   const rect=target.getBoundingClientRect();
-   if(event.clientY<rect.top+rect.height/2)list.insertBefore(row,target);
-   else list.insertBefore(row,target.nextSibling);
-  });
-  const finish=()=>{
-   if(draggingRow!==row)return;
-   row.classList.remove('dragging');
-   draggingRow=null;
-   const ordered=[...list.querySelectorAll('.order-row')].map(item=>item.dataset.name);
-   try{localStorage.setItem(key,JSON.stringify(ordered))}catch(e){}
-   applyOrderToSelect(orderTab);
-  };
-  handle.addEventListener('pointerup',finish);
-  handle.addEventListener('pointercancel',finish);
  });
 }
+function moveOrderRow(event){
+ if(!draggingRow||event.pointerId!==dragPointerId)return;
+ const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('.order-row');
+ if(!target||target===draggingRow||target.parentElement!==orderList)return;
+ const rect=target.getBoundingClientRect();
+ if(event.clientY<rect.top+rect.height/2)orderList.insertBefore(draggingRow,target);
+ else orderList.insertBefore(draggingRow,target.nextSibling);
+}
+function finishOrderDrag(){
+ if(!draggingRow)return;
+ const row=draggingRow;
+ row.classList.remove('dragging');
+ draggingRow=null;
+ const pointerId=dragPointerId;
+ dragPointerId=null;
+ try{if(pointerId!==null&&orderList.hasPointerCapture(pointerId))orderList.releasePointerCapture(pointerId)}catch(e){}
+ const province=document.getElementById('provinceSelect').value;
+ const key=orderTab==='province'?'provinceOrder':'cityOrder_'+province;
+ const ordered=[...orderList.querySelectorAll('.order-row')].map(item=>item.dataset.name);
+ try{localStorage.setItem(key,JSON.stringify(ordered))}catch(e){}
+ applyOrderToSelect(orderTab);
+}
+orderList.addEventListener('pointermove',moveOrderRow);
+orderList.addEventListener('pointerup',finishOrderDrag);
+orderList.addEventListener('pointercancel',finishOrderDrag);
 function applyOrderToSelect(type){
  if(type==='province'){
   const select=document.getElementById('provinceSelect'),current=select.value;
@@ -404,6 +421,7 @@ function applyOrderToSelect(type){
 }
 function resetOrder(){
  const province=document.getElementById('provinceSelect').value;
+ if(orderTab==='city'&&!province){setStatus('먼저 시·도를 선택해 주세요.');return}
  const key=orderTab==='province'?'provinceOrder':'cityOrder_'+province;
  try{localStorage.removeItem(key)}catch(e){}
  applyOrderToSelect(orderTab);
