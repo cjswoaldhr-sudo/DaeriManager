@@ -89,6 +89,24 @@ select{min-width:0;flex:1;width:33%;border:1px solid #cbd5e1;border-radius:8px;b
 .selectors{display:flex;gap:5px;margin:8px 0}
 button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;font-size:13px;font-weight:700}
 .search .clear{width:38px;padding:0;background:#eef2f7;color:#526174;font-size:22px;font-weight:500}
+.order-tools{display:flex;justify-content:flex-end;margin-top:7px}
+.order-tools button{height:30px;padding:0 11px;background:#eef4fb;color:#315d8c;border:1px solid #d9e5f2;font-size:11px}
+#orderEditor{display:none;position:fixed;inset:0;z-index:2000;background:#17263888;align-items:center;justify-content:center;padding:18px}
+.order-panel{width:100%;max-width:440px;max-height:82%;display:flex;flex-direction:column;background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 12px 36px #0003}
+.order-head{padding:15px 16px 10px;border-bottom:1px solid #e8edf3}
+.order-title{font-size:16px;font-weight:800}
+.order-help{font-size:11px;color:#718096;margin-top:5px}
+.order-tabs{display:flex;gap:7px;margin-top:11px}
+.order-tabs button{height:32px;flex:1;background:#eef2f7;color:#475569}
+.order-tabs button.active{background:#2167bd;color:#fff}
+#orderList{overflow:auto;padding:8px 12px;min-height:120px}
+.order-row{display:flex;align-items:center;gap:10px;min-height:46px;padding:5px 9px;margin:4px 0;border:1px solid #e5eaf0;border-radius:9px;background:#fff;font-size:13px}
+.order-row.dragging{opacity:.35}
+.drag-handle{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:#f0f4f8;color:#536579;font-size:19px;touch-action:none;user-select:none}
+.order-row-name{flex:1}
+.order-foot{display:flex;justify-content:flex-end;gap:7px;padding:11px 14px;border-top:1px solid #e8edf3}
+.order-foot button{height:36px}
+.order-foot .cancel{background:#eef2f7;color:#475569}
 #status{font-size:11px;color:#64748b;margin-top:8px;min-height:14px}
 #results{display:none;max-height:120px;overflow:auto;margin-top:6px;border:1px solid #e1e7ef;border-radius:8px;background:white}
 .result{display:block;width:100%;padding:9px 10px;text-align:left;background:white;color:#25364a;border-radius:0;border-bottom:1px solid #edf1f5;font-weight:500}
@@ -107,6 +125,7 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
   <select id="citySelect" onchange="onCityChange()" disabled><option value="">시·군·구 선택</option></select>
   <select id="unitSelect" onchange="onUnitChange()" disabled><option value="">읍·면·동 선택</option></select>
  </div>
+ <div class="order-tools"><button onclick="openOrderEditor()">↕ 순서 조정</button></div>
  <div class="search">
   <input id="query" placeholder="주소 또는 지역명 검색 (예: 아산시 배방읍 북수리)" />
   <button class="clear" onclick="clearSearch()" aria-label="검색어 초기화">×</button>
@@ -116,6 +135,23 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
  <div id="results"></div>
 </header>
 <div id="map"></div>
+<div id="orderEditor">
+ <div class="order-panel">
+  <div class="order-head">
+   <div class="order-title">행정구역 표시 순서 조정</div>
+   <div class="order-help">왼쪽 손잡이를 누른 채 위아래로 끌어 순서를 바꾸세요. 변경한 순서는 자동 저장됩니다.</div>
+   <div class="order-tabs">
+    <button id="provinceOrderTab" class="active" onclick="switchOrderTab('province')">시·도</button>
+    <button id="cityOrderTab" onclick="switchOrderTab('city')">시·군·구</button>
+   </div>
+  </div>
+  <div id="orderList"></div>
+  <div class="order-foot">
+   <button class="cancel" onclick="closeOrderEditor()">닫기</button>
+   <button onclick="resetOrder()">기본 가나다순</button>
+  </div>
+ </div>
+</div>
 <footer>기본 지도 © OpenStreetMap · 읍·면·동 경계: VWorld · 법정리 경계: 행안부·통계청 SGIS 기반 가공자료 (CC BY 4.0)</footer>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -231,6 +267,13 @@ async function loadRiBoundaries(){
  }catch(e){setStatus('법정리 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.');}
  finally{riLoading=false;}
 }
+function readOrder(key){
+ try{return JSON.parse(localStorage.getItem(key)||'[]')}catch(e){return []}
+}
+function applySavedOrder(values,key){
+ const saved=readOrder(key);
+ return [...saved.filter(name=>values.includes(name)),...values.filter(name=>!saved.includes(name))];
+}
 function fillSelect(select, firstLabel, values){
  select.innerHTML='';
  const first=document.createElement('option');first.value='';first.textContent=firstLabel;select.appendChild(first);
@@ -238,7 +281,7 @@ function fillSelect(select, firstLabel, values){
 }
 function populateProvinceSelect(){
  const provinces=provinceFeatures.map(f=>propsOf(f).CTP_KOR_NM).filter(Boolean).sort();
- fillSelect(document.getElementById('provinceSelect'),'시·도 선택',provinces);
+ fillSelect(document.getElementById('provinceSelect'),'시·도 선택',applySavedOrder(provinces,'provinceOrder'));
 }
 function onProvinceChange(){
  const province=document.getElementById('provinceSelect').value;
@@ -252,7 +295,7 @@ function onProvinceChange(){
  const provinceFeature=provinceFeatures.find(f=>propsOf(f).CTP_KOR_NM===province);
  if(provinceFeature){if(provinceLayer)map.removeLayer(provinceLayer);provinceLayer=L.geoJSON(provinceFeature,{style:selectedStyle}).addTo(map);map.fitBounds(provinceLayer.getBounds(),{padding:[24,24]});setStatus(province+' 전체 경계를 표시했습니다.');}
  const cities=[...new Set(cityFeatures.filter(f=>propsOf(f).SIDO_NM===province).map(f=>propsOf(f).SGG_NM).filter(Boolean))].sort();
- fillSelect(citySelect,'시·군·구 선택',cities);
+ fillSelect(citySelect,'시·군·구 선택',applySavedOrder(cities,'cityOrder_'+province));
 }
 async function onCityChange(){
  const province=document.getElementById('provinceSelect').value,city=document.getElementById('citySelect').value;
@@ -280,6 +323,91 @@ function onUnitChange(){
  unitSelectedLayer=L.geoJSON(feature,{style:selectedUnitStyle}).addTo(map);
  fitFeature(feature);
  setStatus(province+' '+city+' '+unit+'을(를) 주황색으로 표시했습니다.');
+}
+let orderTab='province';
+let draggingRow=null;
+function getOrderValues(type){
+ if(type==='province')return provinceFeatures.map(f=>propsOf(f).CTP_KOR_NM).filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).sort();
+ const province=document.getElementById('provinceSelect').value;
+ if(!province)return [];
+ return [...new Set(cityFeatures.filter(f=>propsOf(f).SIDO_NM===province).map(f=>propsOf(f).SGG_NM).filter(Boolean))].sort();
+}
+function openOrderEditor(){
+ if(!provinceFeatures.length){setStatus('행정구역 목록을 불러오는 중입니다. 잠시 후 다시 시도해 주세요.');return}
+ orderTab='province';
+ document.getElementById('orderEditor').style.display='flex';
+ renderOrderList();
+}
+function closeOrderEditor(){document.getElementById('orderEditor').style.display='none';draggingRow=null}
+function switchOrderTab(type){
+ orderTab=type;
+ document.getElementById('provinceOrderTab').classList.toggle('active',type==='province');
+ document.getElementById('cityOrderTab').classList.toggle('active',type==='city');
+ renderOrderList();
+}
+function renderOrderList(){
+ const list=document.getElementById('orderList');
+ list.innerHTML='';
+ const province=document.getElementById('provinceSelect').value;
+ const key=orderTab==='province'?'provinceOrder':'cityOrder_'+province;
+ const values=applySavedOrder(getOrderValues(orderTab),key);
+ if(orderTab==='city'&&!province){
+  list.textContent='먼저 지도에서 시·도를 선택한 뒤 시·군·구 순서를 조정할 수 있습니다.';
+  return;
+ }
+ values.forEach(name=>{
+  const row=document.createElement('div');
+  row.className='order-row';row.dataset.name=name;
+  const handle=document.createElement('div');
+  handle.className='drag-handle';handle.textContent='☰';handle.setAttribute('aria-label','끌어서 순서 변경');
+  const label=document.createElement('div');label.className='order-row-name';label.textContent=name;
+  row.append(handle,label);list.appendChild(row);
+  handle.addEventListener('pointerdown',event=>{
+   event.preventDefault();
+   draggingRow=row;
+   row.classList.add('dragging');
+   handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener('pointermove',event=>{
+   if(!draggingRow||draggingRow!==row)return;
+   const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('.order-row');
+   if(!target||target===row)return;
+   const rect=target.getBoundingClientRect();
+   if(event.clientY<rect.top+rect.height/2)list.insertBefore(row,target);
+   else list.insertBefore(row,target.nextSibling);
+  });
+  const finish=()=>{
+   if(draggingRow!==row)return;
+   row.classList.remove('dragging');
+   draggingRow=null;
+   const ordered=[...list.querySelectorAll('.order-row')].map(item=>item.dataset.name);
+   try{localStorage.setItem(key,JSON.stringify(ordered))}catch(e){}
+   applyOrderToSelect(orderTab);
+  };
+  handle.addEventListener('pointerup',finish);
+  handle.addEventListener('pointercancel',finish);
+ });
+}
+function applyOrderToSelect(type){
+ if(type==='province'){
+  const select=document.getElementById('provinceSelect'),current=select.value;
+  const values=getOrderValues('province');
+  fillSelect(select,'시·도 선택',applySavedOrder(values,'provinceOrder'));
+  select.value=current;
+ }else{
+  const select=document.getElementById('citySelect'),current=select.value;
+  const province=document.getElementById('provinceSelect').value;
+  const values=getOrderValues('city');
+  fillSelect(select,'시·군·구 선택',applySavedOrder(values,'cityOrder_'+province));
+  select.value=current;
+ }
+}
+function resetOrder(){
+ const province=document.getElementById('provinceSelect').value;
+ const key=orderTab==='province'?'provinceOrder':'cityOrder_'+province;
+ try{localStorage.removeItem(key)}catch(e){}
+ applyOrderToSelect(orderTab);
+ renderOrderList();
 }
 function fitFeature(f){
  const layer=L.geoJSON(f);
