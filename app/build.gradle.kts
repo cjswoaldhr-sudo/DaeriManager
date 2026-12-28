@@ -12,8 +12,8 @@ android {
         applicationId = "com.daeri.manager"
         minSdk = 26
         targetSdk = 37
-        versionCode = 38
-        versionName = "1.3.6"
+        versionCode = 39
+        versionName = "1.3.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
