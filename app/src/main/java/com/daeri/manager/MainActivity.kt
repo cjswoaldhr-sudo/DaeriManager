@@ -950,7 +950,7 @@ class MainActivity : AppCompatActivity() {
         groupsContainer = findViewById(R.id.groupsContainer)
 
         val waypointSettingsSection =
-            waypointMinPriceInput.parent as? LinearLayout
+            findViewById<LinearLayout>(R.id.waypointSettingsSection)
         waypointSettingsSection?.apply {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -2173,8 +2173,9 @@ class MainActivity : AppCompatActivity() {
                     "출발지는 검사하지 않습니다.\n\n" +
                     "예시: 천안, 병천, 목천"
             textSize = 13f
-            setTextColor(CHECKBOX_TEXT)
-            setPadding(0, 0, 0, dp(10))
+            setTextColor(Color.WHITE)
+            setBackgroundColor(CHECKBOX_BLUE)
+            setPadding(dp(8), dp(6), dp(8), dp(10))
         }
 
         val container = LinearLayout(this).apply {
