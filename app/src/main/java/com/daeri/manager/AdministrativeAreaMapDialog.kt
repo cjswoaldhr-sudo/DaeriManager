@@ -101,8 +101,10 @@ button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;f
 .order-tabs button.active{background:#2167bd;color:#fff}
 #orderList{overflow:auto;padding:8px 12px;min-height:120px}
 .order-row{display:flex;align-items:center;gap:10px;min-height:46px;padding:5px 9px;margin:4px 0;border:1px solid #e5eaf0;border-radius:9px;background:#fff;font-size:13px}
-.order-row.dragging{opacity:.35}
-.drag-handle{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:#f0f4f8;color:#536579;font-size:19px;touch-action:none;user-select:none}\n#orderList{touch-action:pan-y}.order-row.dragging{pointer-events:none;opacity:.35}
+.order-row.dragging{opacity:.22;background:#e8f1fc;border:1px dashed #6b9bd0}
+.drag-handle{width:34px;height:34px;display:flex;align-items:center;justify-content:center;border-radius:7px;background:#f0f4f8;color:#536579;font-size:19px;touch-action:none;user-select:none}
+#orderList{touch-action:pan-y}
+.dragging-card{position:fixed;z-index:3000;pointer-events:none;opacity:1!important;background:#fff;border:1px solid #4d8bd0!important;box-shadow:0 12px 28px #102a4640;transform:scale(1.035);transition:transform .08s ease;border-radius:10px}
 .order-row-name{flex:1}
 .order-foot{display:flex;justify-content:flex-end;gap:7px;padding:11px 14px;border-top:1px solid #e8edf3}
 .order-foot button{height:36px}
@@ -326,7 +328,9 @@ function onUnitChange(){
 }
 let orderTab='province';
 let draggingRow=null;
+let floatingRow=null;
 let dragPointerId=null;
+let dragOffsetY=0;
 const orderList=document.getElementById('orderList');
 
 function getOrderValues(type){
@@ -375,6 +379,15 @@ function renderOrderList(){
    finishOrderDrag();
    draggingRow=row;
    dragPointerId=event.pointerId;
+   const rect=row.getBoundingClientRect();
+   dragOffsetY=event.clientY-rect.top;
+   floatingRow=row.cloneNode(true);
+   floatingRow.classList.remove('dragging');
+   floatingRow.classList.add('dragging-card');
+   floatingRow.style.left=rect.left+'px';
+   floatingRow.style.top=rect.top+'px';
+   floatingRow.style.width=rect.width+'px';
+   document.body.appendChild(floatingRow);
    row.classList.add('dragging');
    try{orderList.setPointerCapture(event.pointerId)}catch(e){}
   });
@@ -382,6 +395,7 @@ function renderOrderList(){
 }
 function moveOrderRow(event){
  if(!draggingRow||event.pointerId!==dragPointerId)return;
+ if(floatingRow)floatingRow.style.top=(event.clientY-dragOffsetY)+'px';
  const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('.order-row');
  if(!target||target===draggingRow||target.parentElement!==orderList)return;
  const rect=target.getBoundingClientRect();
@@ -392,6 +406,7 @@ function finishOrderDrag(){
  if(!draggingRow)return;
  const row=draggingRow;
  row.classList.remove('dragging');
+ if(floatingRow){floatingRow.remove();floatingRow=null;}
  draggingRow=null;
  const pointerId=dragPointerId;
  dragPointerId=null;
