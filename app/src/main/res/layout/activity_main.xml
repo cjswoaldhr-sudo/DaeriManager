@@ -200,11 +200,12 @@
             android:background="#F5F8FC"
             android:padding="10dp"
             android:layout_marginBottom="18dp"
-            android:backgroundTint="#F5F8FC">
+            >
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:id="@+id/waypointSettingsTitle"
                 android:text="▶ 경유콜 설정"
                 android:textColor="#233750"
                 android:textSize="14sp"
@@ -214,6 +215,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
+                android:id="@+id/waypointSettingsDescription"
                 android:text="(경유콜에만 적용되는 별도 최소 금액입니다.)"
                 android:textColor="#7D8794"
                 android:textSize="11sp" />
@@ -221,6 +223,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:id="@+id/waypointMinPriceLabel"
                 android:text="경유 콜 최소 수락 금액"
                 android:textColor="#526176"
                 android:textSize="12sp"
