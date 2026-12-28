@@ -949,6 +949,15 @@ class MainActivity : AppCompatActivity() {
         waypointMinPriceInput = findViewById(R.id.waypointMinPriceInput)
         groupsContainer = findViewById(R.id.groupsContainer)
 
+        (waypointMinPriceInput.parent as? LinearLayout)?.apply {
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(245, 248, 252))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.rgb(210, 220, 232))
+            }
+        }
+
         applyCheckboxStyle(excludeAffiliate)
         excludeAffiliate.isChecked =
             preferences.getBoolean("excludeAffiliate", true)
