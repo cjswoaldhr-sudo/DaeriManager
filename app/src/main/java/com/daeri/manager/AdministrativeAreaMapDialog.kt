@@ -85,6 +85,8 @@ h1{font-size:17px;margin:0 0 4px;font-weight:800}
 .search{display:flex;gap:6px}
 input{min-width:0;flex:1;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;font-size:14px;outline:none}
 input:focus{border-color:#2875d0}
+select{min-width:0;flex:1;width:33%;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:9px 5px;font-size:12px;color:#243447}
+.selectors{display:flex;gap:5px;margin:8px 0}
 button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;font-size:13px;font-weight:700}
 .quick{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
 .quick button{height:32px;flex:1;padding:0 8px;white-space:nowrap;background:#edf4ff;color:#205a9e;border:1px solid #d4e4fa}
@@ -100,7 +102,12 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
 <div id="app">
 <header>
  <h1>대한민국 행정구역 지도</h1>
- <div class="sub">천안·아산과 경기도의 읍·면·동·리 경계를 검색하고 확인할 수 있습니다.</div>
+ <div class="sub">시·도 → 시·군·구 → 읍·면·동을 선택하면 해당 지역 전체 경계로 이동합니다.</div>
+ <div class="selectors">
+  <select id="provinceSelect" onchange="onProvinceChange()"><option value="">시·도 선택</option></select>
+  <select id="citySelect" onchange="onCityChange()" disabled><option value="">시·군·구 선택</option></select>
+  <select id="unitSelect" onchange="onUnitChange()" disabled><option value="">읍·면·동 선택</option></select>
+ </div>
  <div class="search">
   <input id="query" placeholder="주소 또는 지역명 검색 (예: 아산시 배방읍 북수리)" />
   <button onclick="searchArea()">검색</button>
@@ -126,8 +133,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
 
 const SIG_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/sig.geojson';
 const EMD_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/emd.geojson';
-const RI_GYEONGGI_URL='https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/41.json';
-const RI_CHUNGNAM_URL='https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/44.json';
+const RI_URLS=['41','43','30','36','44'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
 let cityFeatures=[];
 let emdFeatures=null;
 let riFeatures=null;
@@ -152,9 +158,7 @@ function supportedRegion(f){
  const p=propsOf(f);
  const sido=String(p.SIDO_NM||'');
  const name=fullName(f);
- return sido==='경기도' ||
-   ((sido==='충청남도' || name.includes('충청남도')) &&
-    (name.includes('천안시') || name.includes('아산시') || p.SGG_NM==='천안시' || p.SGG_NM==='아산시'));
+ return ['경기도','충청북도','대전광역시','세종특별자치시','충청남도'].includes(sido);
 }
 function styleCity(){return {color:'#2768b2',weight:2.2,opacity:.95,fillColor:'#5b9ce8',fillOpacity:.08}}
 function styleEmd(){return {color:'#64748b',weight:1,opacity:.75,fillColor:'#dbeafe',fillOpacity:.10}}
@@ -163,20 +167,20 @@ function selectedStyle(){return {color:'#e33d4f',weight:3,opacity:1,fillColor:'#
 
 async function loadCityBoundaries(){
  if(cityLayer){return}
- setStatus('천안·아산·경기도 시군구 경계를 불러오는 중입니다.');
+ setStatus('경기·충북·대전·세종·충남의 시·군·구 경계를 불러오는 중입니다.');
  try{
   const response=await fetch(SIG_URL);
   if(!response.ok) throw new Error('경계 데이터 응답 오류');
   const data=await response.json();
   cityFeatures=(data.features||[]).filter(supportedRegion);
   cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
-  setStatus('전국 지도 준비 완료 · 천안·아산·경기도 경계 표시');
+  setStatus('지도 준비 완료 · 경기도·충청북도·대전·세종·충청남도 선택 가능'); populateProvinceSelect();
  }catch(e){setStatus('행정구역 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
 }
 async function loadEmdBoundaries(){
  if(emdFeatures||emdLoading)return;
  emdLoading=true;
- setStatus('천안·아산·경기도 읍·면·동·리 경계를 불러오는 중입니다. 처음 한 번은 시간이 걸릴 수 있습니다.');
+ setStatus('선택 지역의 읍·면·동 경계를 불러오는 중입니다. 처음 한 번은 시간이 걸릴 수 있습니다.');
  try{
   const response=await fetch(EMD_URL);
   if(!response.ok)throw new Error('경계 데이터 응답 오류');
@@ -184,7 +188,7 @@ async function loadEmdBoundaries(){
   emdFeatures=(data.features||[]).filter(supportedRegion);
   if(emdLayer)map.removeLayer(emdLayer);
   emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures},{style:styleEmd}).addTo(map);
-  setStatus('상세 행정구역 경계 준비 완료 · 읍·면·동·리 이름을 검색해 보세요.');
+  setStatus('읍·면·동 경계 준비 완료 · 시·군·구와 읍·면·동을 선택할 수 있습니다.'); populateUnitSelect();
  }catch(e){setStatus('상세 경계 다운로드 실패 · 잠시 후 다시 시도해 주세요.')}
  finally{emdLoading=false}
 }
@@ -197,22 +201,24 @@ async function loadRiBoundaries(){
   return;
  }
  riLoading=true;
- setStatus('경기도와 충남 천안·아산의 법정리 경계를 불러오는 중입니다.');
+ setStatus('선택 가능한 지역의 법정리 경계를 불러오는 중입니다.');
  try{
-  const [gyeonggiResponse,chungnamResponse]=await Promise.all([fetch(RI_GYEONGGI_URL),fetch(RI_CHUNGNAM_URL)]);
-  if(!gyeonggiResponse.ok||!chungnamResponse.ok)throw new Error('리 경계 데이터 응답 오류');
-  const [gyeonggiData,chungnamData]=await Promise.all([gyeonggiResponse.json(),chungnamResponse.json()]);
+  const responses=await Promise.all(RI_URLS.map(url=>fetch(url)));
+  if(responses.some(response=>!response.ok))throw new Error('리 경계 데이터 응답 오류');
+  const regionData=await Promise.all(responses.map(response=>response.json()));
   const parentByHjd=new Map();
   emdFeatures.forEach(f=>{
    const p=propsOf(f);
    if(p.HJD_CD)parentByHjd.set(String(p.HJD_CD),p);
   });
   const sggByCode=new Map(cityFeatures.map(f=>[String(propsOf(f).SIG_CD||''),propsOf(f)]));
-  riFeatures=[...(gyeonggiData.features||[]),...(chungnamData.features||[])].map(f=>{
+  riFeatures=regionData.flatMap(data=>data.features||[]).map(f=>{
    const p=propsOf(f);
    const parent=parentByHjd.get(String(p.emd_adm));
    const sgg=sggByCode.get(String(p.sgg));
-   const sido=parent?.SIDO_NM||(String(p.li_cd||'').startsWith('41')?'경기도':'충청남도');
+   const code=String(p.li_cd||'').slice(0,2);
+   const sidoByCode={'41':'경기도','43':'충청북도','30':'대전광역시','36':'세종특별자치시','44':'충청남도'};
+   const sido=parent?.SIDO_NM||sidoByCode[code]||'';
    const sggName=parent?.SGG_NM||sgg?.SGG_NM||'';
    const emdName=parent?.HJD_NM||'';
    return {...f,properties:{...p,SIDO_NM:sido,SGG_NM:sggName,EMD_KOR_NM:p.li_nm,RI_NM:p.li_nm,FULL_NM:[sido,sggName,emdName,p.li_nm].filter(Boolean).join(' '),IS_RI:true}};
@@ -221,6 +227,45 @@ async function loadRiBoundaries(){
   setStatus('읍·면·동·리 경계 준비 완료 · 지역명을 검색해 보세요.');
  }catch(e){setStatus('법정리 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.');}
  finally{riLoading=false;}
+}
+function fillSelect(select, firstLabel, values){
+ select.innerHTML='';
+ const first=document.createElement('option');first.value='';first.textContent=firstLabel;select.appendChild(first);
+ values.forEach(value=>{const option=document.createElement('option');option.value=value;option.textContent=value;select.appendChild(option)});
+}
+function populateProvinceSelect(){
+ const provinces=[...new Set(cityFeatures.map(f=>propsOf(f).SIDO_NM).filter(Boolean))].sort();
+ fillSelect(document.getElementById('provinceSelect'),'시·도 선택',provinces);
+}
+function onProvinceChange(){
+ const province=document.getElementById('provinceSelect').value;
+ const citySelect=document.getElementById('citySelect'),unitSelect=document.getElementById('unitSelect');
+ fillSelect(citySelect,'시·군·구 선택',[]);fillSelect(unitSelect,'읍·면·동 선택',[]);
+ citySelect.disabled=!province;unitSelect.disabled=true;
+ if(!province)return;
+ const cities=[...new Set(cityFeatures.filter(f=>propsOf(f).SIDO_NM===province).map(f=>propsOf(f).SGG_NM).filter(Boolean))].sort();
+ fillSelect(citySelect,'시·군·구 선택',cities);
+}
+async function onCityChange(){
+ const province=document.getElementById('provinceSelect').value,city=document.getElementById('citySelect').value;
+ const unitSelect=document.getElementById('unitSelect');fillSelect(unitSelect,'읍·면·동 선택',[]);unitSelect.disabled=!city;
+ if(!city)return;
+ await loadEmdBoundaries();if(!emdFeatures)return;
+ const units=[...new Set(emdFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city).map(f=>propsOf(f).HJD_NM||propsOf(f).EMD_KOR_NM).filter(Boolean))].sort();
+ fillSelect(unitSelect,'읍·면·동 선택',units);showCitySelection(province,city);
+}
+function showCitySelection(province,city){
+ const matches=cityFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city);
+ if(!matches.length)return;
+ if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ selectedLayer=L.featureGroup(matches.map(f=>L.geoJSON(f,{style:selectedStyle}))).addTo(map);
+ map.fitBounds(selectedLayer.getBounds(),{padding:[24,24]});setStatus(province+' '+city+' 전체 경계를 표시했습니다.');
+}
+function onUnitChange(){
+ const province=document.getElementById('provinceSelect').value,city=document.getElementById('citySelect').value,unit=document.getElementById('unitSelect').value;
+ if(!unit){showCitySelection(province,city);return}
+ const feature=(emdFeatures||[]).find(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city&&(propsOf(f).HJD_NM||propsOf(f).EMD_KOR_NM)===unit);
+ if(feature)selectArea(feature);
 }
 function fitFeature(f){
  const layer=L.geoJSON(f);
