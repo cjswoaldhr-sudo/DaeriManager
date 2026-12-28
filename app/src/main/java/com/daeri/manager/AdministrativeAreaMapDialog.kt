@@ -176,7 +176,10 @@ async function loadCityBoundaries(){
   if(!provinceResponse.ok||!response.ok) throw new Error('경계 데이터 응답 오류');
   const [provinceData,data]=await Promise.all([provinceResponse.json(),response.json()]);
   provinceFeatures=provinceData.features||[];
-  cityFeatures=(data.features||[]).filter(supportedRegion);
+  cityFeatures=(data.features||[]).map(f=>{
+   const p=propsOf(f);
+   return {...f,properties:{...p,SGG_NM:p.SGG_NM||p.SIG_KOR_NM}};
+  }).filter(supportedRegion);
   cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
   setStatus('지도 준비 완료 · 전국 시·도 선택 가능'); populateProvinceSelect();
  }catch(e){setStatus('행정구역 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
