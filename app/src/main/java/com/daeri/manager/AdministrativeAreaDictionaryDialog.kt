@@ -64,8 +64,8 @@ input{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:9px;font-si
 <div id="status">전국 행정구역 자료를 불러오는 중입니다.</div></header>
 <div id="list"></div>
 <script>
-const codes=['11','26','27','28','29','30','31','36','41','42','43','44','45','46','47','48','50'];
-const sidoNames={'11':'서울특별시','26':'부산광역시','27':'대구광역시','28':'인천광역시','29':'광주광역시','30':'대전광역시','31':'울산광역시','36':'세종특별자치시','41':'경기도','42':'강원특별자치도','43':'충청북도','44':'충청남도','45':'전북특별자치도','46':'전라남도','47':'경상북도','48':'경상남도','50':'제주특별자치도'};
+const codes=['12','26','27','28','31','36','41','43','44','47','48','50','51','52'];
+const sidoNames={'26':'부산광역시','27':'대구광역시','28':'인천광역시','31':'울산광역시','36':'세종특별자치시','41':'경기도','43':'충청북도','44':'충청남도','46':'전라남도','47':'경상북도','48':'경상남도','50':'제주특별자치도','51':'경기도','52':'충청남도'};
 let entries=[],ready=false;
 const norm=s=>String(s||'').replace(/\s/g,'').toLowerCase();
 function add(path,kind){if(path&&path.trim())entries.push({path,kind})}
@@ -91,7 +91,7 @@ async function load(){
   const riData=await Promise.all(riResponses.map(async r=>r.ok?await r.json():{features:[]}));
   riData.forEach((data,index)=>(data.features||[]).forEach(f=>{
    const p=f.properties||{},par=parent.get(String(p.emd_adm));
-   const sido=(par&&par.sido)||sidoNames[codes[index]]||'';
+   const sido=(par&&par.sido)||sidoNames[String(p.li_cd||'').slice(0,2)]||'';
    const path=[sido,par&&par.sgg,par&&par.unit,p.li_nm].filter(Boolean).join(' ');
    add(path,'리');
   }));
