@@ -197,53 +197,48 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:background="#FFFFFF"
-            android:padding="16dp"
-            android:layout_marginBottom="18dp">
+            android:background="#F5F8FC"
+            android:padding="10dp"
+            android:layout_marginBottom="18dp"
+            android:backgroundTint="#F5F8FC">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <TextView
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:text="▶ 경유콜 설정"
+                android:textColor="#233750"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="경유콜 설정"
-                    android:textColor="#172B4D"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
-                    android:text="(경유콜에만 적용되는 별도 최소 금액입니다.)"
-                    android:textColor="#929EAD"
-                    android:textSize="10sp" />
-            </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:text="(경유콜에만 적용되는 별도 최소 금액입니다.)"
+                android:textColor="#7D8794"
+                android:textSize="11sp" />
 
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="경유 콜 최소 수락 금액"
                 android:textColor="#526176"
-                android:textSize="13sp"
-                android:layout_marginTop="14dp" />
+                android:textSize="12sp"
+                android:layout_marginTop="8dp" />
 
             <EditText
                 android:id="@+id/waypointMinPriceInput"
                 android:layout_width="match_parent"
-                android:layout_height="50dp"
-                android:layout_marginTop="6dp"
+                android:layout_height="44dp"
+                android:layout_marginTop="4dp"
                 android:backgroundTint="#8AA7C8"
                 android:hint="0 입력 시 금액 제한 없음"
                 android:inputType="number"
-                android:padding="10dp"
+                android:padding="8dp"
                 android:text="0"
-                android:textColor="#172B4D"
-                android:textSize="16sp" />
+                android:textColor="#000000"
+                android:textColorHint="#929EAD"
+                android:textSize="13sp" />
 
         </LinearLayout>
 
