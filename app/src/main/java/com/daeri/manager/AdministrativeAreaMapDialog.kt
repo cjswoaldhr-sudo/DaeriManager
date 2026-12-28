@@ -259,7 +259,7 @@ async function onCityChange(){
  const unitSelect=document.getElementById('unitSelect');fillSelect(unitSelect,'읍·면·동 선택',[]);unitSelect.disabled=!city;
  if(!city)return;
  await loadEmdBoundaries();if(!emdFeatures)return;
- const units=[...new Set(emdFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city).map(f=>propsOf(f).HJD_NM||propsOf(f).EMD_KOR_NM).filter(Boolean))].sort();
+ const units=[...new Set(emdFeatures.filter(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city).flatMap(f=>[propsOf(f).HJD_NM,propsOf(f).EMD_KOR_NM]).filter(Boolean))].sort();
  fillSelect(unitSelect,'읍·면·동 선택',units);showCitySelection(province,city);
 }
 function showCitySelection(province,city){
@@ -273,7 +273,7 @@ function showCitySelection(province,city){
 function onUnitChange(){
  const province=document.getElementById('provinceSelect').value,city=document.getElementById('citySelect').value,unit=document.getElementById('unitSelect').value;
  if(!unit){showCitySelection(province,city);return}
- const feature=(emdFeatures||[]).find(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city&&(propsOf(f).HJD_NM||propsOf(f).EMD_KOR_NM)===unit);
+ const feature=(emdFeatures||[]).find(f=>propsOf(f).SIDO_NM===province&&propsOf(f).SGG_NM===city&&(propsOf(f).HJD_NM===unit||propsOf(f).EMD_KOR_NM===unit));
  if(feature)selectArea(feature);
 }
 function fitFeature(f){
@@ -336,7 +336,7 @@ async function searchArea(){
  if(!matches.length){
   matches=[...emdFeatures,...(riFeatures||[])].filter(f=>{
    const p=propsOf(f);
-   return norm(p.EMD_KOR_NM||p.RI_NM||p.li_nm).includes(nq) && supportedRegion(f);
+   return norm(p.EMD_KOR_NM||p.HJD_NM||p.RI_NM||p.li_nm).includes(nq) && supportedRegion(f);
   });
  }
  showMatches(matches);
