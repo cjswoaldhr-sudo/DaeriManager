@@ -170,7 +170,7 @@ function selectedStyle(){return {color:'#e33d4f',weight:3,opacity:1,fillColor:'#
 
 async function loadCityBoundaries(){
  if(cityLayer){return}
- setStatus('경기·충북·대전·세종·충남의 시·군·구 경계를 불러오는 중입니다.');
+ setStatus('전국 시·군·구 경계를 불러오는 중입니다.');
  try{
   const [provinceResponse,response]=await Promise.all([fetch(SIDO_URL),fetch(SIG_URL)]);
   if(!provinceResponse.ok||!response.ok) throw new Error('경계 데이터 응답 오류');
@@ -243,6 +243,8 @@ function populateProvinceSelect(){
 }
 function onProvinceChange(){
  const province=document.getElementById('provinceSelect').value;
+ if(selectedLayer){map.removeLayer(selectedLayer);selectedLayer=null}
+ if(provinceLayer){map.removeLayer(provinceLayer);provinceLayer=null}
  const citySelect=document.getElementById('citySelect'),unitSelect=document.getElementById('unitSelect');
  fillSelect(citySelect,'시·군·구 선택',[]);fillSelect(unitSelect,'읍·면·동 선택',[]);
  citySelect.disabled=!province;unitSelect.disabled=true;
