@@ -73,7 +73,7 @@ class AdministrativeAreaMapDialog(context: Context) : Dialog(context) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>천안·아산 행정구역 지도</title>
+<title>행정구역 지도</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 *{box-sizing:border-box}
@@ -86,8 +86,8 @@ h1{font-size:17px;margin:0 0 4px;font-weight:800}
 input{min-width:0;flex:1;border:1px solid #cbd5e1;border-radius:9px;padding:11px 12px;font-size:14px;outline:none}
 input:focus{border-color:#2875d0}
 button{border:0;border-radius:9px;background:#2167bd;color:#fff;padding:0 14px;font-size:13px;font-weight:700}
-.quick{display:flex;gap:7px;margin-top:8px}
-.quick button{height:32px;background:#edf4ff;color:#205a9e;border:1px solid #d4e4fa}
+.quick{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.quick button{height:32px;flex:1;padding:0 8px;white-space:nowrap;background:#edf4ff;color:#205a9e;border:1px solid #d4e4fa}
 #status{font-size:11px;color:#64748b;margin-top:8px;min-height:14px}
 #results{display:none;max-height:120px;overflow:auto;margin-top:6px;border:1px solid #e1e7ef;border-radius:8px;background:white}
 .result{display:block;width:100%;padding:9px 10px;text-align:left;background:white;color:#25364a;border-radius:0;border-bottom:1px solid #edf1f5;font-weight:500}
@@ -99,8 +99,8 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
 <body>
 <div id="app">
 <header>
- <h1>대한민국 · 천안·아산 행정구역 지도</h1>
- <div class="sub">전국 지도에서 확대해 천안·아산의 법정구역을 확인할 수 있습니다.</div>
+ <h1>대한민국 행정구역 지도</h1>
+ <div class="sub">천안·아산과 경기도의 읍·면·동·리 경계를 검색하고 확인할 수 있습니다.</div>
  <div class="search">
   <input id="query" placeholder="주소 또는 지역명 검색 (예: 아산시 배방읍 북수리)" />
   <button onclick="searchArea()">검색</button>
@@ -108,13 +108,14 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
  <div class="quick">
   <button onclick="zoomCity('천안시')">천안시 보기</button>
   <button onclick="zoomCity('아산시')">아산시 보기</button>
+  <button onclick="zoomCity('경기도')">경기도 보기</button>
   <button onclick="resetMap()">전국 보기</button>
  </div>
  <div id="status">전국 지도를 불러오는 중입니다.</div>
  <div id="results"></div>
 </header>
 <div id="map"></div>
-<footer>기본 지도 © OpenStreetMap · 행정구역 경계: VWorld 기반 공개 GeoJSON 가공자료</footer>
+<footer>기본 지도 © OpenStreetMap · 행정구역 경계: VWorld 기반 법정동 GeoJSON 가공자료</footer>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
@@ -142,10 +143,13 @@ function fullName(f){
  return p.FULL_NM||[p.SIDO_NM,p.SGG_NM,p.EMD_KOR_NM].filter(Boolean).join(' ');
 }
 function setStatus(s){statusEl.textContent=s}
-function cityMatch(f){
- const p=propsOf(f),n=fullName(f);
- return (p.SIDO_NM==='충청남도' || n.includes('충청남도')) &&
-   (n.includes('천안시') || n.includes('아산시') || p.SGG_NM==='천안시' || p.SGG_NM==='아산시');
+function supportedRegion(f){
+ const p=propsOf(f);
+ const sido=String(p.SIDO_NM||'');
+ const name=fullName(f);
+ return sido==='경기도' ||
+   ((sido==='충청남도' || name.includes('충청남도')) &&
+    (name.includes('천안시') || name.includes('아산시') || p.SGG_NM==='천안시' || p.SGG_NM==='아산시'));
 }
 function styleCity(){return {color:'#2768b2',weight:2.2,opacity:.95,fillColor:'#5b9ce8',fillOpacity:.08}}
 function styleEmd(){return {color:'#64748b',weight:1,opacity:.75,fillColor:'#dbeafe',fillOpacity:.10}}
@@ -153,35 +157,35 @@ function selectedStyle(){return {color:'#e33d4f',weight:3,opacity:1,fillColor:'#
 
 async function loadCityBoundaries(){
  if(cityLayer){return}
- setStatus('천안·아산 시 경계를 불러오는 중입니다.');
+ setStatus('천안·아산·경기도 시군구 경계를 불러오는 중입니다.');
  try{
   const response=await fetch(SIG_URL);
   if(!response.ok) throw new Error('경계 데이터 응답 오류');
   const data=await response.json();
-  cityFeatures=(data.features||[]).filter(cityMatch);
+  cityFeatures=(data.features||[]).filter(supportedRegion);
   cityLayer=L.geoJSON({type:'FeatureCollection',features:cityFeatures},{style:styleCity}).addTo(map);
-  setStatus('전국 지도 준비 완료 · 천안·아산 경계 표시');
- }catch(e){setStatus('시 경계 데이터를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
+  setStatus('전국 지도 준비 완료 · 천안·아산·경기도 경계 표시');
+ }catch(e){setStatus('행정구역 경계를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')}
 }
 async function loadEmdBoundaries(){
  if(emdFeatures||emdLoading)return;
  emdLoading=true;
- setStatus('천안·아산 읍·면·동·리 경계를 불러오는 중입니다. 처음 한 번은 시간이 걸릴 수 있습니다.');
+ setStatus('천안·아산·경기도 읍·면·동·리 경계를 불러오는 중입니다. 처음 한 번은 시간이 걸릴 수 있습니다.');
  try{
   const response=await fetch(EMD_URL);
   if(!response.ok)throw new Error('경계 데이터 응답 오류');
   const data=await response.json();
-  emdFeatures=(data.features||[]).filter(cityMatch);
+  emdFeatures=(data.features||[]).filter(supportedRegion);
   if(emdLayer)map.removeLayer(emdLayer);
   emdLayer=L.geoJSON({type:'FeatureCollection',features:emdFeatures},{style:styleEmd}).addTo(map);
-  setStatus('천안·아산 상세 경계 준비 완료 · 지역명을 검색해 보세요.');
+  setStatus('상세 행정구역 경계 준비 완료 · 읍·면·동·리 이름을 검색해 보세요.');
  }catch(e){setStatus('상세 경계 다운로드 실패 · 잠시 후 다시 시도해 주세요.')}
  finally{emdLoading=false}
 }
 function fitFeature(f){
  const layer=L.geoJSON(f);
  const bounds=layer.getBounds();
- if(bounds.isValid())map.fitBounds(bounds,{padding:[28,28],maxZoom:13});
+ if(bounds.isValid())map.fitBounds(bounds,{padding:[28,28],maxZoom:15});
 }
 function zoomCity(city){
  loadCityBoundaries().then(()=>{
@@ -202,7 +206,7 @@ function resetMap(){
 }
 function showMatches(matches){
  resultsEl.innerHTML='';
- if(!matches.length){resultsEl.style.display='none';setStatus('검색한 구역을 찾지 못했습니다. 시·군·구까지 포함해 검색해 주세요.');return}
+ if(!matches.length){resultsEl.style.display='none';setStatus('검색한 구역을 찾지 못했습니다. 시·군·구·읍·면·동·리까지 포함해 검색해 주세요.');return}
  resultsEl.style.display='block';
  matches.slice(0,12).forEach(f=>{
   const b=document.createElement('button');
@@ -235,8 +239,7 @@ async function searchArea(){
  if(!matches.length){
   matches=emdFeatures.filter(f=>{
    const p=propsOf(f);
-   return norm(p.EMD_KOR_NM).includes(nq) &&
-    (p.SGG_NM==='천안시'||p.SGG_NM==='아산시');
+   return norm(p.EMD_KOR_NM).includes(nq) && supportedRegion(f);
   });
  }
  showMatches(matches);
