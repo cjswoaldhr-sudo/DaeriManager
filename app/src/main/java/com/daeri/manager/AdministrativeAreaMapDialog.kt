@@ -115,7 +115,7 @@ footer{font-size:10px;color:#738195;background:#fff;padding:6px 10px;text-align:
  <div id="results"></div>
 </header>
 <div id="map"></div>
-<footer>기본 지도 © OpenStreetMap · 읍·면·동 경계: VWorld · 법정리 경계: 행안부 기반 GeoJSON 가공자료</footer>
+<footer>기본 지도 © OpenStreetMap · 읍·면·동 경계: VWorld · 법정리 경계: 행안부·통계청 SGIS 기반 가공자료 (CC BY 4.0)</footer>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
