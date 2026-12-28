@@ -949,13 +949,35 @@ class MainActivity : AppCompatActivity() {
         waypointMinPriceInput = findViewById(R.id.waypointMinPriceInput)
         groupsContainer = findViewById(R.id.groupsContainer)
 
-        (waypointMinPriceInput.parent as? LinearLayout)?.apply {
+        val waypointSettingsSection =
+            waypointMinPriceInput.parent as? LinearLayout
+        waypointSettingsSection?.apply {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(Color.rgb(245, 248, 252))
                 cornerRadius = dp(8).toFloat()
                 setStroke(dp(1), Color.rgb(210, 220, 232))
             }
+        }
+        findViewById<TextView>(R.id.waypointSettingsTitle).apply {
+            text = "▶ 경유콜 설정"
+            textSize = 14f
+            setTextColor(Color.rgb(35, 55, 80))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        findViewById<TextView>(R.id.waypointSettingsDescription).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(125, 135, 148))
+        }
+        findViewById<TextView>(R.id.waypointMinPriceLabel).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(82, 97, 118))
+        }
+        waypointMinPriceInput.apply {
+            layoutParams = layoutParams.apply { height = dp(44) }
+            setTextColor(Color.BLACK)
+            setHintTextColor(Color.rgb(145, 155, 168))
+            textSize = 13f
         }
 
         applyCheckboxStyle(excludeAffiliate)
