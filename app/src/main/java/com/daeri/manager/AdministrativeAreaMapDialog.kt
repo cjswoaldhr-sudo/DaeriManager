@@ -133,7 +133,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
 
 const SIG_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/sig.geojson';
 const EMD_URL='https://raw.githubusercontent.com/KnellBalm/kr-admin-geojson/main/emd.geojson';
-const RI_URLS=['11','26','27','28','29','30','31','36','41','42','43','44','45','46','47','48','50'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
+const RI_URLS=['12','26','27','28','31','36','41','43','44','47','48','50','51','52'].map(code=>'https://raw.githubusercontent.com/DevMinGeonPark/mapcn-kr/main/data/ri/'+code+'.json');
 let cityFeatures=[];
 let emdFeatures=null;
 let riFeatures=null;
@@ -217,7 +217,7 @@ async function loadRiBoundaries(){
    const parent=parentByHjd.get(String(p.emd_adm));
    const sgg=sggByCode.get(String(p.sgg));
    const code=String(p.li_cd||'').slice(0,2);
-   const sidoByCode={'11':'서울특별시','26':'부산광역시','27':'대구광역시','28':'인천광역시','29':'광주광역시','30':'대전광역시','31':'울산광역시','36':'세종특별자치시','41':'경기도','42':'강원특별자치도','43':'충청북도','44':'충청남도','45':'전북특별자치도','46':'전라남도','47':'경상북도','48':'경상남도','50':'제주특별자치도'};
+   const sidoByCode={'11':'서울특별시','26':'부산광역시','27':'대구광역시','28':'인천광역시','29':'광주광역시','30':'대전광역시','31':'울산광역시','36':'세종특별자치시','41':'경기도','42':'강원특별자치도','43':'충청북도','44':'충청남도','45':'전북특별자치도','46':'전라남도','47':'경상북도','48':'경상남도','50':'제주특별자치도','46':'전라남도','45':'전북특별자치도'};
    const sido=parent?.SIDO_NM||sidoByCode[code]||'';
    const sggName=parent?.SGG_NM||sgg?.SGG_NM||'';
    const emdName=parent?.HJD_NM||'';
