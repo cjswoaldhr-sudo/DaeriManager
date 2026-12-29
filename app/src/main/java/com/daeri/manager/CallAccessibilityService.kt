@@ -343,6 +343,8 @@ class CallAccessibilityService : AccessibilityService() {
 
         automationScheduled = false
         pendingAutoAccept = false
+        awaitingAcceptResult = false
+        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         refreshGestureInProgress = false
         lastPopupFingerprint = ""
@@ -1176,6 +1178,8 @@ class CallAccessibilityService : AccessibilityService() {
             handler.removeCallbacks(automationRunnable)
             automationScheduled = false
             pendingAutoAccept = false
+            awaitingAcceptResult = false
+            acceptResultWaitStartedAt = 0L
             pendingSince = 0L
             refreshGestureInProgress = false
 
@@ -1391,15 +1395,7 @@ class CallAccessibilityService : AccessibilityService() {
             return
         }
 
-        val root = rootInActiveWindow
-        if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
-            scheduleNextTick()
-            return
-        }
-
-        updateCurrentOrigin(root)
-
-        // 수락 버튼 클릭 후에는 같은 버튼을 다시 누르지 않고 결과 토스트만 기다린다.
+        // 수락 버튼 클릭 후에는 화면이 전환되거나 root가 잠시 비어도 결과 토스트 대기시간을 계산한다.
         if (awaitingAcceptResult) {
             val waitedMs = SystemClock.elapsedRealtime() - acceptResultWaitStartedAt
             if (waitedMs >= acceptResultWaitTimeoutMs) {
@@ -1422,6 +1418,14 @@ class CallAccessibilityService : AccessibilityService() {
             }
             return
         }
+
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != TARGET_PACKAGE) {
+            scheduleNextTick()
+            return
+        }
+
+        updateCurrentOrigin(root)
 
         // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
@@ -4737,6 +4741,8 @@ class CallAccessibilityService : AccessibilityService() {
         refreshGestureInProgress = false
         refreshCount = 0
         pendingAutoAccept = false
+        awaitingAcceptResult = false
+        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         popupActionInProgress = false
         popupCloseGestureInProgress = false
@@ -4759,6 +4765,8 @@ class CallAccessibilityService : AccessibilityService() {
         refreshGestureInProgress = false
         refreshCount = 0
         pendingAutoAccept = false
+        awaitingAcceptResult = false
+        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         popupActionInProgress = false
         flushReports()
