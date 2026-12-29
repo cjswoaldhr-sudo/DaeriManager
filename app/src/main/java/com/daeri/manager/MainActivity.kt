@@ -1894,6 +1894,7 @@ class MainActivity : AppCompatActivity() {
 
             fun acceptStatus(row: UnifiedDiagnosticRow): String {
                 return when (row.stage) {
+                    "TOAST_DETECTED" -> row.decision
                     "ACCEPT_CONFIRMED_TOAST" -> "수락 확인"
                     "ACCEPT_REJECTED_TOAST" -> "수락 실패 확인"
                     "ACCEPT_RESULT_UNCONFIRMED" -> "서버 결과 미확인"
