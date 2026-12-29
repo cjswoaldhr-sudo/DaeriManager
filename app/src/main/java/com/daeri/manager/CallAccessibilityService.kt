@@ -3017,7 +3017,7 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     // --------------------------------------------------
-    // 수락 성공 즉시 자동화 종료
+    // 수락 결과 토스트 확인 후 자동화 종료
     // --------------------------------------------------
 
     private fun stopAutomationAfterAcceptance(reason: String) {
