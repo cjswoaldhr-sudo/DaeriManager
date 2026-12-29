@@ -3083,7 +3083,9 @@ class CallAccessibilityService : AccessibilityService() {
 
             if (
                 (text == "수락" || text == "수락하기" || text == "예약수락" ||
-                    description == "수락" || description == "수락하기" || description == "예약수락") &&
+                    text == "단독배정수락" ||
+                    description == "수락" || description == "수락하기" || description == "예약수락" ||
+                    description == "단독배정수락") &&
                 node.isEnabled && node.isVisibleToUser
             ) {
                 return true
