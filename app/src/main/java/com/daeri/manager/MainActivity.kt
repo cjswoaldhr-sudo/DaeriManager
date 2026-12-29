@@ -1467,8 +1467,12 @@ class MainActivity : AppCompatActivity() {
         val source: String,
         val level: String,
         val stage: String,
+        val callType: String,
         val origin: String,
+        val actualOrigin: String,
+        val detailOrigin: String,
         val destination: String,
+        val detailDestination: String,
         val fare: String,
         val decision: String,
         val detail: String
@@ -1503,15 +1507,15 @@ class MainActivity : AppCompatActivity() {
                     source = "자동화",
                     level = "INFO",
                     stage = item.optString("stage"),
+                    callType = item.optString("source").takeUnless { it == "null" }.orEmpty(),
                     origin = item.optString("origin").takeUnless { it == "null" }.orEmpty(),
+                    actualOrigin = item.optString("actualOrigin").takeUnless { it == "null" }.orEmpty(),
+                    detailOrigin = item.optString("detailOrigin").takeUnless { it == "null" }.orEmpty(),
                     destination = item.optString("destination").takeUnless { it == "null" }.orEmpty(),
+                    detailDestination = item.optString("detailDestination").takeUnless { it == "null" }.orEmpty(),
                     fare = if (item.isNull("fare")) "" else item.optString("fare"),
                     decision = item.optString("decision"),
-                    detail = buildString {
-                        val callSource = item.optString("source")
-                        if (callSource.isNotBlank()) append("콜출처=$callSource; ")
-                        append(item.optString("detail"))
-                    }
+                    detail = item.optString("detail").takeUnless { it == "null" }.orEmpty()
                 )
             )
         }
@@ -1534,8 +1538,12 @@ class MainActivity : AppCompatActivity() {
                     source = "팝업접근성",
                     level = log.level,
                     stage = log.stage,
+                    callType = "상단 팝업 진단",
                     origin = "",
+                    actualOrigin = "",
+                    detailOrigin = "",
                     destination = "",
+                    detailDestination = "",
                     fare = "",
                     decision = "",
                     detail = log.message
@@ -1864,34 +1872,99 @@ class MainActivity : AppCompatActivity() {
             val start = pendingExportStartTime
             val end = pendingExportEndTime
             val rows = getUnifiedDiagnosticRows(start, end).sortedBy { it.time }
-            fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+
+            fun csv(value: String): String =
+                "\"" + value.replace("\"", "\"\"") + "\""
+
+            fun classify(row: UnifiedDiagnosticRow): String {
+                val stage = row.stage.uppercase(java.util.Locale.ROOT)
+                return when {
+                    stage.contains("TOAST") -> "토스트 결과"
+                    stage.startsWith("ACCEPT_") -> "수락 처리"
+                    stage.startsWith("POPUP_") || row.source == "팝업접근성" -> "상단 팝업 감지"
+                    stage.startsWith("LOWER_CARD") -> "하단 콜카드 감지"
+                    stage.startsWith("DETAIL_") -> "상세 진입·판정"
+                    stage.startsWith("FIRST_STAGE") ||
+                        stage == "CALL_DECISION" ||
+                        stage == "PARSE_INCOMPLETE" -> "콜 감지·1차 판정"
+                    stage.startsWith("DUPLICATE_GUARD") -> "중복 방지"
+                    else -> "기타 로그"
+                }
+            }
+
+            fun acceptStatus(row: UnifiedDiagnosticRow): String {
+                return when (row.stage) {
+                    "ACCEPT_CONFIRMED_TOAST" -> "수락 확인"
+                    "ACCEPT_REJECTED_TOAST" -> "수락 실패 확인"
+                    "ACCEPT_RESULT_UNCONFIRMED" -> "서버 결과 미확인"
+                    "ACCEPT_CLICKED" -> "버튼 클릭 성공·결과 대기"
+                    "DETAIL_CALL_UNAVAILABLE" -> "상세 진입 전 콜 종료"
+                    else -> ""
+                }
+            }
+
             val dateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
             val timeFormat = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.KOREA)
             contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
                 writer.write("\uFEFF")
-                writer.write(listOf("날짜", "시간", "로그종류", "수준", "단계", "출발지", "도착지", "금액(원)", "판정결과", "원본/세부내용")
-                    .joinToString(",") { csv(it) })
+                writer.write(
+                    listOf(
+                        "날짜",
+                        "시간",
+                        "이벤트분류",
+                        "기록출처",
+                        "수준",
+                        "진행단계",
+                        "콜종류",
+                        "출발지",
+                        "실제출발지",
+                        "상세출발지",
+                        "도착지",
+                        "상세목적지",
+                        "금액(원)",
+                        "판정결과",
+                        "수락결과",
+                        "원본로그내용"
+                    ).joinToString(",") { csv(it) }
+                )
+
                 rows.forEach { row ->
                     val date = java.util.Date(row.time)
                     writer.newLine()
-                    writer.write(listOf(
-                        dateFormat.format(date),
-                        timeFormat.format(date),
-                        row.source,
-                        row.level,
-                        row.stage,
-                        row.origin,
-                        row.destination,
-                        row.fare,
-                        row.decision,
-                        row.detail
-                    ).joinToString(",") { csv(it) })
+                    writer.write(
+                        listOf(
+                            dateFormat.format(date),
+                            timeFormat.format(date),
+                            classify(row),
+                            row.source,
+                            row.level,
+                            row.stage,
+                            row.callType,
+                            row.origin,
+                            row.actualOrigin,
+                            row.detailOrigin,
+                            row.destination,
+                            row.detailDestination,
+                            row.fare,
+                            row.decision,
+                            acceptStatus(row),
+                            row.detail
+                        ).joinToString(",") { csv(it) }
+                    )
                 }
             } ?: throw IllegalStateException("파일을 저장할 수 없습니다.")
 
-            Toast.makeText(this, "선택한 1시간 통합 진단 로그 ${rows.size}건을 CSV로 저장했습니다.", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "선택한 통합 진단 로그 ${rows.size}건을 분류별 CSV로 저장했습니다.",
+                Toast.LENGTH_LONG
+            ).show()
         } catch (e: Exception) {
-            Toast.makeText(this, "통합 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "통합 진단 로그 CSV 내보내기 실패: ${e.message ?: "오류"}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
