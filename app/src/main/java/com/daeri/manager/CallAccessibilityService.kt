@@ -563,14 +563,22 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 상세 콜 화면의 '출발' 또는 '도착' 라벨 주변에서 주소를 한 번 추출한다.
-     * 접근성 트리에서 전체 주소를 추출하며, 목적지 추출 실패 시 자동수락을 중단한다.
+     * 상세 콜 화면의 접근성 트리를 한 번만 수집하고 출발지/목적지를 함께 추출한다.
      */
-    private fun readDetailAddress(root: AccessibilityNodeInfo, labelText: String): String {
+    private fun readDetailAddresses(root: AccessibilityNodeInfo): Pair<String, String> {
         val items = mutableListOf<TextItem>()
         collectTextItems(root, items)
-        if (items.isEmpty()) return ""
+        if (items.isEmpty()) return "" to ""
 
+        return extractDetailAddress(items, "출발") to
+            extractDetailAddress(items, "도착")
+    }
+
+    /**
+     * 이미 수집된 화면 텍스트에서 지정한 라벨 주변의 주소를 추출한다.
+     * 기존 라벨·위치·제외 문구 판정 기준은 그대로 유지한다.
+     */
+    private fun extractDetailAddress(items: List<TextItem>, labelText: String): String {
         val label = items.firstOrNull {
             val value = it.text.replace('\u00A0', ' ').trim()
             value == labelText || value == labelText + "지"
@@ -1334,8 +1342,7 @@ class CallAccessibilityService : AccessibilityService() {
             if (!pendingDetailAddressCaptured) {
                 pendingDetailAddressAttempts++
                 val addressReadStartedAt = SystemClock.elapsedRealtime()
-                val detailOrigin = readDetailAddress(root, "출발")
-                val detailDestination = readDetailAddress(root, "도착")
+                val (detailOrigin, detailDestination) = readDetailAddresses(root)
                 pendingDetailAddressReadCostMs += (SystemClock.elapsedRealtime() - addressReadStartedAt).coerceAtLeast(0L)
                 if (detailOrigin.isNotBlank()) pendingDetailOrigin = detailOrigin
                 if (detailDestination.isNotBlank()) pendingDetailDestination = detailDestination
