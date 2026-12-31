@@ -3751,7 +3751,7 @@ class CallAccessibilityService : AccessibilityService() {
         // 콜카드 왼쪽 열의 거리 텍스트 바로 아래에 표시되는 고객 출발지(축약 주소)를 추출한다.
         // 예: 6.4km 아래의 쌍용동. 출발/출발지 라벨은 실제 카드에 표시되지 않는다.
         val distanceAnchor = items.filter { item ->
-            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE)
+            Regex("""^\d+(?:\.\d+)?\s*(?:km|m)$""", RegexOption.IGNORE_CASE)
                 .matches(normalizedItemText(item))
         }.minByOrNull { it.bounds.left }
 
