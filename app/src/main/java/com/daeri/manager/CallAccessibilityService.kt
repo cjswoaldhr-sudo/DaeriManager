@@ -3764,7 +3764,7 @@ class CallAccessibilityService : AccessibilityService() {
                 val sameLeftColumn =
                     kotlin.math.abs(bounds.left - anchor.bounds.left) <= leftAlignmentTolerance
                 val isDistanceText =
-                    Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE)
+                    Regex("""^\d+(?:\.\d+)?\s*(?:km|m)$""", RegexOption.IGNORE_CASE)
                         .matches(value)
                 belowDistance &&
                     sameLeftColumn &&
