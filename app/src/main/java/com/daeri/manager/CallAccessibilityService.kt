@@ -2125,7 +2125,7 @@ class CallAccessibilityService : AccessibilityService() {
                 .find(item.text.trim())?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull()
         }
         val distance = items.firstNotNullOfOrNull { item ->
-            Regex("""(\d+(?:\.\d+)?\s?km)""", RegexOption.IGNORE_CASE)
+            Regex("""(\d+(?:\.\d+)?\s*(?:km|m))\b""", RegexOption.IGNORE_CASE)
                 .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
         }.orEmpty()
         val durationMinutes = items.firstNotNullOfOrNull { item ->
