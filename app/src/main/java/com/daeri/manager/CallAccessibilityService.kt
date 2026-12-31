@@ -1236,7 +1236,6 @@ class CallAccessibilityService : AccessibilityService() {
         }.replace('\u00A0', ' ').replace(Regex("\\s+"), " ").trim()
     }
 
-    // 다른 기사가 먼저 배정했거나 콜이 취소된 경우의 실패 토스트.
     private fun automationTick() {
         automationScheduled = false
 
