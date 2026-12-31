@@ -124,10 +124,6 @@ class CallAccessibilityService : AccessibilityService() {
     private var currentOrigin = ""
     private var automationScheduled = false
     private var pendingAutoAccept = false
-    // 수락 버튼 클릭 직후 서버 응답 토스트를 기다리는 동안 중복 클릭을 막는다.
-    private var awaitingAcceptResult = false
-    private var acceptResultWaitStartedAt = 0L
-    private val acceptResultWaitTimeoutMs = 2500L
     private var pendingSince = 0L
     private var pendingDetailAddressCaptured = false
     private var pendingDetailAddressAttempts = 0
@@ -343,8 +339,6 @@ class CallAccessibilityService : AccessibilityService() {
 
         automationScheduled = false
         pendingAutoAccept = false
-        awaitingAcceptResult = false
-        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         refreshGestureInProgress = false
         lastPopupFingerprint = ""
@@ -394,59 +388,26 @@ class CallAccessibilityService : AccessibilityService() {
 
         if (event.packageName?.toString() != TARGET_PACKAGE) return
 
-        // 카카오 앱 토스트는 화면 트리와 별도 접근성 이벤트로 전달될 수 있다.
-        // 수락 버튼 클릭 직후에도 자동화를 유지한 채 결과 토스트를 먼저 확인한다.
-        if (automationEnabled && event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
+        // 토스트는 자동화 흐름에 영향을 주지 않고 원문만 진단 로그에 기록한다.
+        if (
+            automationEnabled &&
+            event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED
+        ) {
             val toastText = readToastText(event)
             if (toastText.isNotBlank()) {
-                val unavailableToast = detectUnavailableCallToast(event)
-                val successToast = detectSuccessfulCallToast(event)
-                val toastResult = when {
-                    unavailableToast != null -> "수락 실패/콜 사용 불가"
-                    successToast != null -> "수락 성공"
-                    else -> "결과 미분류"
-                }
                 appendAutomationReport(
                     stage = "TOAST_DETECTED",
                     origin = pendingCallOrigin,
                     destination = pendingCallDestination,
                     fare = pendingCallFare,
-                    decision = toastResult,
-                    detail = "토스트 원문=$toastText; 감지 단계=${if (awaitingAcceptResult) "수락 버튼 클릭 후 결과 대기" else if (pendingAutoAccept) "상세 진입/판정 중" else "자동화 실행 중"}",
+                    decision = "토스트 감지",
+                    detail = "토스트 원문=$toastText",
                     fingerprint = pendingCallFingerprint,
                     source = pendingCallSource,
                     actualOrigin = pendingActualOrigin,
                     detailOrigin = pendingDetailOrigin,
                     detailDestination = pendingDetailDestination
                 )
-                if (awaitingAcceptResult) {
-                    when {
-                        unavailableToast != null -> {
-                            handleUnavailableCallNotice(unavailableToast)
-                            return
-                        }
-                        successToast != null -> {
-                            appendAutomationReport(
-                                stage = "ACCEPT_CONFIRMED_TOAST",
-                                origin = pendingCallOrigin,
-                                destination = pendingCallDestination,
-                                fare = pendingCallFare,
-                                decision = "수락 성공 확인",
-                                detail = "수락 버튼 클릭 후 성공 토스트 확인: $successToast",
-                                fingerprint = pendingCallFingerprint,
-                                source = pendingCallSource,
-                                actualOrigin = pendingActualOrigin,
-                                detailOrigin = pendingDetailOrigin,
-                                detailDestination = pendingDetailDestination
-                            )
-                            stopAutomationAfterAcceptance("성공 토스트 확인: $successToast")
-                            return
-                        }
-                    }
-                } else if (pendingAutoAccept && unavailableToast != null) {
-                    handleUnavailableCallNotice(unavailableToast)
-                    return
-                }
             }
         }
 
@@ -1178,8 +1139,6 @@ class CallAccessibilityService : AccessibilityService() {
             handler.removeCallbacks(automationRunnable)
             automationScheduled = false
             pendingAutoAccept = false
-            awaitingAcceptResult = false
-            acceptResultWaitStartedAt = 0L
             pendingSince = 0L
             refreshGestureInProgress = false
 
@@ -1278,144 +1237,10 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     // 다른 기사가 먼저 배정했거나 콜이 취소된 경우의 실패 토스트.
-    private fun detectUnavailableCallToast(event: AccessibilityEvent): String? {
-        if (event.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return null
-        val normalized = readToastText(event).filterNot { it.isWhitespace() }
-        return when {
-            normalized.contains("배정완료된콜입니다") -> "배정 완료된 콜입니다"
-            normalized.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
-            normalized.contains("취소된콜입니다") -> "취소된 콜입니다"
-            normalized.contains("취소되었습니다") -> "취소되었습니다"
-            normalized.contains("이미배정되었습니다") -> "이미 배정되었습니다"
-            else -> null
-        }
-    }
-
-    // 실제 배정/수락 성공을 알리는 토스트는 실패 안내와 분리한다.
-    private fun detectSuccessfulCallToast(event: AccessibilityEvent): String? {
-        if (event.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return null
-        val normalized = readToastText(event).filterNot { it.isWhitespace() }
-        return when {
-            normalized.contains("배정완료되었습니다") -> "배정 완료되었습니다"
-            normalized.contains("배정되었습니다") -> "배정되었습니다"
-            normalized.contains("수락되었습니다") -> "수락되었습니다"
-            normalized.contains("콜이배정되었습니다") -> "콜이 배정되었습니다"
-            else -> null
-        }
-    }
-
-    // 사용 불가 안내를 받으면 현재 상세 처리만 폐기하고 다음 콜 탐색으로 복귀한다.
-    private fun handleUnavailableCallNotice(unavailableNotice: String) {
-        val info = pendingCallInfo
-        if (info != null) {
-            if (rejectedDetailVersions.size >= 500) rejectedDetailVersions.clear()
-            rejectedDetailVersions.add(info)
-        }
-
-        val wasAcceptAttempted = awaitingAcceptResult
-        Log.i(TAG_ACTION, "콜 사용 불가 토스트 감지: $unavailableNotice; 수락 버튼 클릭 여부=$wasAcceptAttempted. 다음 콜 탐색으로 복귀합니다.")
-        appendAutomationReport(
-            stage = if (wasAcceptAttempted) "ACCEPT_REJECTED_TOAST" else "DETAIL_CALL_UNAVAILABLE",
-            origin = pendingCallOrigin,
-            destination = pendingCallDestination,
-            fare = pendingCallFare,
-            decision = "제외: $unavailableNotice",
-            detail = if (wasAcceptAttempted) {
-                "수락 버튼 클릭 후 실패 토스트 확인. 수락 실패로 처리하고 자동화를 계속 실행"
-            } else {
-                "상세 진입/판정 중 콜이 이미 배정되었거나 취소됨. 해당 콜을 건너뛰고 다음 콜 탐색"
-            },
-            fingerprint = pendingCallFingerprint,
-            actualOrigin = pendingActualOrigin,
-            detailOrigin = pendingDetailOrigin,
-            detailDestination = pendingDetailDestination
-        )
-
-        pendingAutoAccept = false
-        pendingSince = 0L
-        pendingDetailAddressCaptured = false
-        pendingDetailAddressAttempts = 0
-        pendingDetailEntryAtElapsedMs = 0L
-        pendingDetailAddressReadCostMs = 0L
-        pendingDetailAddressCapturedAtElapsedMs = 0L
-        pendingDetailDecisionCompletedAtElapsedMs = 0L
-        pendingDetailOrigin = ""
-        pendingDetailDestination = ""
-        pendingActualOrigin = ""
-        pendingCallOrigin = ""
-        pendingCallSource = ""
-        pendingCallDestination = ""
-        pendingCallFare = null
-        pendingCallFingerprint = ""
-        pendingCallInfo = null
-        pendingDetailFinalDecisionPassed = false
-        awaitingAcceptResult = false
-        acceptResultWaitStartedAt = 0L
-        acceptSearchStartedAtElapsedMs = 0L
-        acceptButtonFoundAtElapsedMs = 0L
-        activeCallDetectedAtElapsedMs = 0L
-        popupActionInProgress = false
-        scheduleNextTick()
-        return
-    }
-
-    // 상세 화면 접근성 트리에도 문구가 남아 있는 경우를 위한 보조 감지 경로.
-    private fun detectUnavailableCallNotice(root: AccessibilityNodeInfo): String? {
-        val allText = StringBuilder()
-
-        fun collect(node: AccessibilityNodeInfo) {
-            node.text?.toString()?.let { allText.append(it).append(' ') }
-            node.contentDescription?.toString()?.let { allText.append(it).append(' ') }
-
-            for (index in 0 until node.childCount) {
-                val child = node.getChild(index) ?: continue
-                collect(child)
-            }
-        }
-
-        collect(root)
-        val normalized = allText.toString()
-            .replace('\u00A0', ' ')
-            .filterNot { it.isWhitespace() }
-
-        return when {
-            normalized.contains("배정완료된콜입니다") -> "배정 완료된 콜입니다"
-            normalized.contains("이미배정된콜입니다") -> "이미 배정된 콜입니다"
-            normalized.contains("취소된콜입니다") -> "취소된 콜입니다"
-            normalized.contains("취소되었습니다") -> "취소되었습니다"
-            normalized.contains("이미배정되었습니다") -> "이미 배정되었습니다"
-            else -> null
-        }
-    }
-
     private fun automationTick() {
         automationScheduled = false
 
         if (!automationEnabled) {
-            return
-        }
-
-        // 수락 버튼 클릭 후에는 화면이 전환되거나 root가 잠시 비어도 결과 토스트 대기시간을 계산한다.
-        if (awaitingAcceptResult) {
-            val waitedMs = SystemClock.elapsedRealtime() - acceptResultWaitStartedAt
-            if (waitedMs >= acceptResultWaitTimeoutMs) {
-                appendAutomationReport(
-                    stage = "ACCEPT_RESULT_UNCONFIRMED",
-                    origin = pendingCallOrigin,
-                    destination = pendingCallDestination,
-                    fare = pendingCallFare,
-                    decision = "수락 결과 토스트 미확인",
-                    detail = "수락 버튼 클릭 후 ${waitedMs}ms 동안 성공/실패 토스트가 감지되지 않음. 클릭 명령 성공만 확인되어 자동화를 정지",
-                    fingerprint = pendingCallFingerprint,
-                    source = pendingCallSource,
-                    actualOrigin = pendingActualOrigin,
-                    detailOrigin = pendingDetailOrigin,
-                    detailDestination = pendingDetailDestination
-                )
-                stopAutomationAfterAcceptance("결과 토스트 미확인")
-            } else {
-                scheduleNextTick()
-            }
             return
         }
 
@@ -1429,13 +1254,6 @@ class CallAccessibilityService : AccessibilityService() {
 
         // 상세 화면 수락 대기가 시작되면 팝업 감지보다 수락 버튼 처리를 먼저 한다.
         if (pendingAutoAccept) {
-            // 토스트 이벤트 또는 상세 화면 텍스트 감지 시 동일한 복귀 처리를 수행한다.
-            val unavailableNotice = detectUnavailableCallNotice(root)
-            if (unavailableNotice != null) {
-                handleUnavailableCallNotice(unavailableNotice)
-                return
-            }
-
             val now = System.currentTimeMillis()
 
             // 목록 화면의 '출발지/도착지' 헤더를 상세주소로 오인하지 않도록
@@ -1729,9 +1547,9 @@ class CallAccessibilityService : AccessibilityService() {
                     } else {
                         Log.i(TAG_ACTION, "[처리시간] 수락 버튼 클릭 시점의 최초 감지 시각을 찾지 못함")
                     }
-                    appendAutomationReport("ACCEPT_CLICKED", detail = "상세 화면 수락 버튼 ACTION_CLICK 성공. 서버 결과 토스트 확인 대기 시작")
-                    awaitingAcceptResult = true
-                    acceptResultWaitStartedAt = SystemClock.elapsedRealtime()
+                    appendAutomationReport("ACCEPT_CLICKED", detail = "상세 화면 수락 버튼 ACTION_CLICK 성공. 토스트는 별도 로그 기록만 수행")
+                    pendingAutoAccept = false
+                    pendingSince = 0L
                     scheduleNextTick()
                     return
                 }
@@ -3017,49 +2835,6 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     // --------------------------------------------------
-    // 수락 결과 토스트 확인 후 자동화 종료
-    // --------------------------------------------------
-
-    private fun stopAutomationAfterAcceptance(reason: String) {
-        automationEnabled = false
-        refreshCount = 0
-
-        getSharedPreferences("DaeriSettings", MODE_PRIVATE)
-            .edit()
-            .putBoolean("automationEnabled", false)
-            .apply()
-
-        handler.removeCallbacks(automationRunnable)
-
-        automationScheduled = false
-        pendingAutoAccept = false
-        awaitingAcceptResult = false
-        acceptResultWaitStartedAt = 0L
-        pendingSince = 0L
-        pendingDetailAddressCaptured = false
-        pendingDetailAddressAttempts = 0
-        pendingDetailOrigin = ""
-        pendingDetailDestination = ""
-        pendingDetailFinalDecisionPassed = false
-        pendingCallInfo = null
-        acceptSearchStartedAtElapsedMs = 0L
-        acceptButtonFoundAtElapsedMs = 0L
-        refreshGestureInProgress = false
-        activeCallDetectedAtElapsedMs = 0L
-        updateStopOverlay()
-
-        Log.w(
-            TAG_ACTION,
-            "========== 콜 수락 처리 종료 =========="
-        )
-        Log.w(
-            TAG_ACTION,
-            "자동화 정지 사유: $reason. 추가 새로고침 및 탐색은 실행하지 않습니다."
-        )
-    }
-
-
-    // --------------------------------------------------
     // 새로고침
     // --------------------------------------------------
 
@@ -3458,14 +3233,17 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun parseDistanceKm(distance: String): Double? {
-        return Regex(
-            """(\d+(?:\.\d+)?)\s*km""",
+        val match = Regex(
+            """(\d+(?:\.\d+)?)\s*(km|m)\b""",
             RegexOption.IGNORE_CASE
-        )
-            .find(distance.trim())
-            ?.groupValues
-            ?.get(1)
-            ?.toDoubleOrNull()
+        ).find(distance.trim()) ?: return null
+
+        val value = match.groupValues[1].toDoubleOrNull() ?: return null
+        return if (match.groupValues[2].equals("m", ignoreCase = true)) {
+            value / 1000.0
+        } else {
+            value
+        }
     }
 
     // --------------------------------------------------
@@ -3894,11 +3672,11 @@ class CallAccessibilityService : AccessibilityService() {
         val fare = parsedFare ?: baseInfo?.fare
 
         val exactDistance = items.map { it.text.trim() }.firstOrNull {
-            Regex("""^\d+(?:\.\d+)?\s?km$""", RegexOption.IGNORE_CASE).matches(it)
+            Regex("""^\d+(?:\.\d+)?\s*(?:km|m)$""", RegexOption.IGNORE_CASE).matches(it)
         }
         val embeddedDistance = if (allowEmbeddedPopupValues) {
             items.firstNotNullOfOrNull { item ->
-                Regex("""(\d+(?:\.\d+)?\s?km)""", RegexOption.IGNORE_CASE)
+                Regex("""(\d+(?:\.\d+)?\s*(?:km|m))\b""", RegexOption.IGNORE_CASE)
                     .find(item.text.trim())?.groupValues?.get(1)?.replace(" ", "")
             }
         } else null
@@ -3916,7 +3694,7 @@ class CallAccessibilityService : AccessibilityService() {
                 value == "출발" || value == "도착" ||
                 value == "출발지" || value == "도착지" ||
                 value == "실제수익" ||
-                Regex("""^\d+(?:\.\d+)?\s?km$""").matches(value) ||
+                Regex("""^\d+(?:\.\d+)?\s*(?:km|m)$""", RegexOption.IGNORE_CASE).matches(value) ||
                 Regex("""^\d{1,3}(?:,\d{3})+(?:원|P)?$|^\d{4,}(?:원|P)?$""").matches(value) ||
                 Regex("""^약?\s*\d+\s*분(?:운행)?$""").matches(value.replace(" ", "")) ||
                 value.contains("제휴") || value.contains("경유") ||
@@ -4654,7 +4432,8 @@ class CallAccessibilityService : AccessibilityService() {
 
     private fun hasDistance(items: List<TextItem>): Boolean {
         return items.any {
-            Regex("""^\d+(?:\.\d+)?\s?km$""").matches(it.text.trim())
+            Regex("""^\d+(?:\.\d+)?\s*(?:km|m)$""", RegexOption.IGNORE_CASE)
+                .matches(it.text.trim())
         }
     }
 
@@ -4669,7 +4448,7 @@ class CallAccessibilityService : AccessibilityService() {
 
     private fun hasPopupDistance(items: List<TextItem>): Boolean {
         return hasDistance(items) || items.any { item ->
-            Regex("""\d+(?:\.\d+)?\s?km""", RegexOption.IGNORE_CASE)
+            Regex("""\d+(?:\.\d+)?\s*(?:km|m)\b""", RegexOption.IGNORE_CASE)
                 .containsMatchIn(item.text.trim())
         }
     }
@@ -4741,8 +4520,6 @@ class CallAccessibilityService : AccessibilityService() {
         refreshGestureInProgress = false
         refreshCount = 0
         pendingAutoAccept = false
-        awaitingAcceptResult = false
-        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         popupActionInProgress = false
         popupCloseGestureInProgress = false
@@ -4765,8 +4542,6 @@ class CallAccessibilityService : AccessibilityService() {
         refreshGestureInProgress = false
         refreshCount = 0
         pendingAutoAccept = false
-        awaitingAcceptResult = false
-        acceptResultWaitStartedAt = 0L
         pendingSince = 0L
         popupActionInProgress = false
         flushReports()
